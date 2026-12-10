@@ -576,9 +576,6 @@ def _fetch_stock_efinance(symbol: str, start: str, end: str) -> pd.DataFrame:
     try:
         import efinance as ef
         import efinance.config as ef_cfg
-
-        # 预触发内部检查，某些版本在此处会尝试读取 data 目录
-        from efinance.common.sh_stock_check import is_sh_stock
     except (PermissionError, FileNotFoundError) as e:
         _debug_source_fail("efinance_patch", e)
     finally:
@@ -1307,7 +1304,6 @@ def fetch_stock_hist(
         failed_sources.append("akshare(disabled)")
         failed_details.append("akshare=disabled_by_env")
     else:
-        last_akshare_err: Exception | None = None
         for attempt in range(1, _AKSHARE_RETRY_TIMES + 1):
             try:
                 return checked(
@@ -1317,10 +1313,8 @@ def fetch_stock_hist(
                 _debug_source_fail("akshare", e)
                 failed_sources.append(f"akshare(缺少依赖 {e.name})")
                 failed_details.append(f"akshare={_compact_error(e)}")
-                last_akshare_err = e
                 break
             except Exception as e:
-                last_akshare_err = e
                 _debug_source_fail("akshare", e)
                 if attempt < _AKSHARE_RETRY_TIMES and _is_retryable_akshare_error(e):
                     time.sleep(max(_AKSHARE_RETRY_SLEEP_SECONDS, 0.0))

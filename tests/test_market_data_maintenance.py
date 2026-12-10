@@ -734,3 +734,47 @@ def test_batch_reuses_prepared_suspension_when_live_lookup_is_unavailable(mainte
     assert coverage.iloc[0]["status"] == "suspended"
     assert coverage.iloc[0]["evidence"] == period.evidence
     assert not maintenance["requests"]
+
+
+def test_normal_batch_warning_is_reported_once_at_pool_level(
+    maintenance: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """冻结计划的名单告警只在全池汇总中出现，不重复污染单批摘要。"""
+    from scripts.market_data_batches import create_plan, merge_batches
+
+    target = maintenance["dates"][-1]
+    plan = create_plan(
+        [{"code": "600000"}],
+        target_date=target,
+        window_start=maintenance["dates"][0],
+        trade_dates=maintenance["dates"],
+        trading_days=320,
+        universe_warning="名单刷新失败，沿用旧缓存",
+    )
+    plan_path = maintenance["path"] / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    folder = maintenance["path"] / "cn-daily-batch-0"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "prewarm",
+            "--market",
+            "cn",
+            "--batch-plan",
+            str(plan_path),
+            "--batch-id",
+            "0",
+            "--review-dir",
+            str(folder),
+        ],
+    )
+
+    assert prewarm.main() == 0
+    summary = json.loads((folder / f"prewarm_cn_{target}_summary.json").read_text())
+    aggregate = merge_batches(plan, maintenance["path"], maintenance["path"] / "merged")
+
+    assert summary["status"] == "ok"
+    assert "universe_warning" not in summary or not summary["universe_warning"]
+    assert aggregate["status"] == "partial"
+    assert aggregate["counts"] == {"gap_repaired": 1}
+    assert "名单刷新失败" in aggregate["universe_warning"]

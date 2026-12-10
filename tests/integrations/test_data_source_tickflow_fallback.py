@@ -110,6 +110,21 @@ def test_fetch_stock_hist_error_message_contains_tickflow_chain(monkeypatch: pyt
     assert "tickflow=api_key_missing" in str(exc.value)
 
 
+def test_normal_efinance_locked_package_reaches_public_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    """锁定版本没有私有 sh_stock_check 模块时仍可调用公开历史接口。"""
+    import efinance as ef
+    from efinance import config
+
+    monkeypatch.setattr(config, "DATA_DIR", config.DATA_DIR)
+    monkeypatch.setattr(config, "SEARCH_RESULT_CACHE_PATH", config.SEARCH_RESULT_CACHE_PATH)
+    monkeypatch.setattr(ef.stock, "get_quote_history", lambda *args, **kwargs: _sample_cn_hist())
+
+    frame = ds._fetch_stock_efinance("600519", "20260410", "20260418")
+
+    assert len(frame) == 1
+    assert frame.iloc[0]["日期"] == "2026-04-18"
+
+
 def test_fetch_stock_hist_network_failure_message_does_not_blame_delisting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -23,6 +23,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+      # 兼容历史仓库密钥拼写；新配置统一使用 TICKFLOW_API_KEY。
+      TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}
       TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}

@@ -338,7 +338,11 @@ python -m scripts.backtest_runner \
   - 处理：查看批次日志定位卡点，必要时手动重跑
 - `US workflow 中 S&P500 snapshot 丢失 / added-removed diff 看起来不稳定`
   - 原因：GitHub runner 是冷启动，未命中上一次 `data/us_sp500_constituents.json` cache
-  - 处理：这不影响功能，系统会自动 live fetch 当前成分股；若想降低波动，优先确认相关 US workflow 的 cache restore/save 正常执行
+  - 处理：系统会使用仓库内置的成分股快照；确认 `us_sp500_constituent_sync.yml` 成功后再重跑。该同步链路不应被描述为每次运行都实时拉取当前成分股。
+
+- `US` 日线提示 `tickflow_configured=false`
+  - 原因：Actions 只注入了新密钥名，但仓库仍可能保存旧拼写 `TIKFLOW_API_KEY`
+  - 处理：优先配置 `TICKFLOW_API_KEY`；US workflow 同时兼容旧拼写，避免备用源被误判为未配置
 
 ### 私人决断（可选）
 

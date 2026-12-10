@@ -201,7 +201,9 @@ services:
 - `us_daily_bar_refresh.yml`：每日补最新完整日 bar
 - `wyckoff_funnel_us.yml`：同步/预热后执行 US funnel
 
-US 这条链路当前不依赖 `US_FUNNEL_SYMBOLS` secret，而是自动维护 S&P500 成分股 snapshot。snapshot 文件为 `data/us_sp500_constituents.json`，并通过 GitHub Actions cache 在多次运行间恢复。
+US 这条链路当前不依赖 `US_FUNNEL_SYMBOLS` secret，而是维护 S&P500 成分股 snapshot。snapshot 文件为 `data/us_sp500_constituents.json`，并通过 GitHub Actions cache 在多次运行间恢复；funnel 运行本身不会在每次冷启动时承诺实时拉取当前成分股。
+
+US workflow 需要优先配置 `TICKFLOW_API_KEY`。为兼容历史仓库密钥拼写，日常 funnel 和 smoke workflow 也会读取 `TIKFLOW_API_KEY`。
 
 建议把下面这些参数保留为 workflow env，便于线上限流时直接调优：
 

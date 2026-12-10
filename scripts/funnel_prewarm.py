@@ -652,7 +652,8 @@ def _main() -> int:
     if plan:
         items = plan["batches"][args.batch_id]["securities"]
         symbols = [item["code"] for item in items]
-        stats = {"pool_mode": plan["pool_mode"], "names": {item["code"]: item["name"] for item in items}, "universe_warning": plan["universe_warning"]}
+        # 计划级名单告警由汇总作业报告；不要让每个批次重复报告同一告警。
+        stats = {"pool_mode": plan["pool_mode"], "names": {item["code"]: item["name"] for item in items}}
         _log(f"prewarm batch id={args.batch_id} plan_id={plan['plan_id']} target_date={end_day} symbols={len(symbols)} batches={len(plan['batches'])}")
     elif args.symbols.strip():
         symbols = _parse_manual_symbols(args.symbols)
@@ -801,9 +802,9 @@ def _main() -> int:
     cached_by_symbol = None
     if plan and symbols_to_check:
         from integrations.postgres_base import postgres_enabled
-        from scripts.cn_tickflow_batch import load_cn_cache_days
-
         if postgres_enabled():
+            from scripts.cn_tickflow_batch import load_cn_cache_days
+
             cached_by_symbol = load_cn_cache_days(symbols_to_check, run_window.start_trade_date, run_window.end_trade_date)
     announced = {
         sym: dates for sym in symbols_to_check

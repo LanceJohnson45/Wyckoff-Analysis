@@ -147,7 +147,9 @@ jobs:
         env:
           BATCH_ID: ${{ matrix.batch_id }}
         run: |
+          echo "::group::Prewarm cache (CN batch ${BATCH_ID})"
           set -o pipefail
+          set +e
           timeout --kill-after=30s "${FUNNEL_PREWARM_TIMEOUT_MINUTES}m" \
             uv run --frozen --no-dev python -u scripts/funnel_prewarm.py --market cn \
             --batch-plan data/batch-plan/cn_daily_plan.json --batch-id "$BATCH_ID" \
@@ -156,6 +158,15 @@ jobs:
             --dispatch-budget-seconds 180 \
             --run-budget-seconds 240 \
             2>&1 | tee logs/funnel_prewarm_cn.console.log
+          prewarm_status=${PIPESTATUS[0]}
+          set -e
+          echo "::endgroup::"
+          if [ "${prewarm_status}" -eq 124 ]; then
+            echo "::error title=Prewarm timeout::CN batch ${BATCH_ID} exceeded ${FUNNEL_PREWARM_TIMEOUT_MINUTES} minutes; partial progress was checkpointed and a same-day rerun will resume it."
+          elif [ "${prewarm_status}" -ne 0 ]; then
+            echo "::error title=Prewarm failed::CN batch ${BATCH_ID} exited with code ${prewarm_status}."
+          fi
+          exit "${prewarm_status}"
       - name: Save batch checkpoint
         if: always()
         uses: actions/cache/save@v4

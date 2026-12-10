@@ -150,7 +150,7 @@ Copy `.env.example` to `.env`. Minimum required:
 | `SUPABASE_URL` / `SUPABASE_KEY` | Auth and cloud sync |
 | `GEMINI_API_KEY` (or another provider's key) | Powers the LLM |
 
-Optional: `TICKFLOW_API_KEY` (TickFlow real-time/intraday), `TUSHARE_TOKEN` (premium data), `FEISHU_WEBHOOK_URL` (Feishu push), `TG_BOT_TOKEN` + `TG_CHAT_ID` (Telegram push).
+Optional: `TICKFLOW_API_KEY` (TickFlow real-time/intraday), `TUSHARE_TOKEN` (premium data), `FEISHU_WEBHOOK_URL` (Feishu push), `TG_BOT_TOKEN` + `TG_CHAT_ID` (Telegram push). US Actions also accepts the legacy `TIKFLOW_API_KEY` spelling for compatibility.
 
 See the [Architecture doc](ARCHITECTURE.md) for the full config reference and GitHub Actions Secrets setup.
 

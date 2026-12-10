@@ -36,6 +36,7 @@ logs/
 *.xlsx
 *.xls
 .env
+wiki_repo_new/
 
 # 回测产物与快照缓存（体积大，本地生成即可）
 analysis/backtest/

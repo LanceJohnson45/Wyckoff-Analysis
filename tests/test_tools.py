@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date
 import pandas as pd
-import pytest
 
 
 # ── tools/funnel_config ──
@@ -456,6 +455,15 @@ class TestFunnelPrewarm:
             assert "prewarm_status=${PIPESTATUS[0]}" in workflow
             assert "Prewarm timeout" in workflow
             assert 'exit "${prewarm_status}"' in workflow
+
+    def test_us_workflows_export_both_tickflow_secret_spellings(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        for workflow_name in ("wyckoff_funnel_us.yml", "us_data_source_smoke.yml"):
+            workflow = (root / ".github" / "workflows" / workflow_name).read_text()
+            assert "TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}" in workflow
+            assert "TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}" in workflow
 
 
 # ── core/strategy bridge ──

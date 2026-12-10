@@ -29,6 +29,8 @@ jobs:
       FUNNEL_MARKET: "us"
       DATA_SOURCE_DEBUG: "1"
       TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+      # 与日常 US workflow 保持一致，兼容历史仓库密钥拼写。
+      TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}
       PG_ENABLED: ${{ secrets.PG_ENABLED }}
       PG_HOST: ${{ secrets.PG_HOST }}
       PG_PORT: ${{ secrets.PG_PORT }}
