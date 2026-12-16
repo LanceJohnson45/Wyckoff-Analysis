@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import dataclass
 import json
 import os
@@ -50,6 +51,17 @@ def build_notice(directory: Path, market: str, run_status: str, run_url: str) ->
         lines.extend(f"{_STATUS_LABELS.get(key, key)}：{value}" for key, value in sorted(counts.items()))
         if summary.get("universe_warning"):
             lines.append("覆盖核验存在警告，详情见运行产物。")
+        review = path.with_name(path.name.removesuffix("_summary.json") + "_review.csv")
+        if not success and review.is_file():
+            with review.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if row.get("market") != market or row.get("target_date") != target:
+                        continue
+                    if row["status"] not in {"failed", "gap_partial", "pending"}:
+                        continue
+                    lines.append(f"{row['symbol']} 缺口 {row['missing_ranges'] or '待核查'}")
+                    if len(lines) >= 15:
+                        break
     else:
         target = "目标日未生成"
         label = "❌ 未取得更新摘要"

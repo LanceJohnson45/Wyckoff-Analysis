@@ -33,6 +33,18 @@ def test_incomplete_task_is_never_reported_as_success(tmp_path: Path, run_status
     assert '未完整完成' in notice.title
 
 
+def test_us_failure_lists_missing_dates_without_raw_errors(tmp_path: Path) -> None:
+    """直接报告缺数代码与区间，不转发上游原始异常。"""
+    from integrations.market_data_review import write_review
+
+    record = {"market": "us", "symbol": "AES", "status": "failed", "target_date": "2026-12-11",
+              "missing_ranges": "2026-12-02..2026-12-03", "detail": "private provider message"}
+    write_review(tmp_path, "us", "2026-12-11", {"AES": record}, pool_mode="sp500", status="partial")
+    notice = notify.build_notice(tmp_path, "us", "failure", "https://example.test/run")
+    assert "AES" in notice.content and "2026-12-02..2026-12-03" in notice.content
+    assert "private provider message" not in notice.content
+
+
 def test_no_summary_reports_missing_evidence(tmp_path: Path) -> None:
     """准备阶段失败也有清楚的通知内容。"""
     notice=notify.build_notice(tmp_path,'cn','failure','https://github.com/example/repo/actions/runs/1')
