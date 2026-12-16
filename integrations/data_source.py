@@ -667,7 +667,8 @@ def _repair_us_close(frame: pd.DataFrame, symbol: str, target: date) -> None:
         return
     import yfinance as yf
 
-    daily = yf.Ticker(symbol).history(period="1d", interval="1d", auto_adjust=True, actions=True, timeout=8)
+    ticker = yf.Ticker(symbol)
+    daily = ticker.history(period="1d", interval="1d", auto_adjust=True, actions=True, timeout=8)
     if len(daily) != 1 or daily.index[0].date() != target:
         return
     bar = daily.iloc[0]
@@ -675,8 +676,25 @@ def _repair_us_close(frame: pd.DataFrame, symbol: str, target: date) -> None:
     if not all(isfinite(value) and value > 0 for value in values):
         return
     opening, high, low, close, _ = values
-    if not (low <= opening <= high and low <= close <= high):
+    if not low <= close <= high:
         return
+    if not low <= opening <= high:
+        # 日线有时漏掉开盘成交。只在完整美东常规时段逐根核实后使用分时极值。
+        bars = ticker.history(period="1d", interval="15m", prepost=False, auto_adjust=True, timeout=8)
+        expected = pd.date_range(f"{target} 09:30", periods=26, freq="15min", tz="America/New_York")
+        if not bars.index.equals(expected):
+            return
+        prices = bars[["Open", "High", "Low", "Close"]].apply(pd.to_numeric, errors="coerce")
+        if not (prices.gt(0) & prices.lt(float("inf"))).all().all():
+            return
+        if (prices["High"] < prices[["Open", "Close"]].max(axis=1)).any() or (
+            prices["Low"] > prices[["Open", "Close"]].min(axis=1)
+        ).any():
+            return
+        if prices["Open"].iloc[0] != opening or prices["High"].max() < high or prices["Low"].min() > low:
+            return
+        values[1:3] = [prices["High"].max(), prices["Low"].min()]
+        frame.attrs["verified_intraday_range"] = target.isoformat()
     frame.loc[mask, ["开盘", "最高", "最低", "收盘", "成交量"]] = values
     if bar.get("Stock Splits", 0) > 0:
         frame.attrs["split_dates"] = sorted(set(frame.attrs.get("split_dates", [])) | {target.isoformat()})

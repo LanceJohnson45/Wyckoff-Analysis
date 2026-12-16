@@ -8,6 +8,28 @@ import pytest
 from scripts import us_market_target as target
 
 
+@pytest.mark.parametrize("count,opening,usable", [(26, 340, True), (25, 340, False), (26, 339, False)])
+def test_open_outside_daily_range_requires_complete_intraday_evidence(
+    monkeypatch: pytest.MonkeyPatch, count: int, opening: float, usable: bool,
+) -> None:
+    """HD 日线漏算开盘高点，只有完整同日分时且开盘一致时才能修复。"""
+    import yfinance as yf
+    from integrations import data_source as ds
+
+    daily = pd.DataFrame({"Open": [340.], "High": [339.93], "Low": [330.05], "Close": [330.34], "Volume": [3677232]},
+                         index=pd.DatetimeIndex(["2026-12-15"], tz="America/New_York"))
+    bars = pd.DataFrame({"Open": opening, "High": 340.1, "Low": 330.05, "Close": 330.35},
+                        index=pd.date_range("2026-12-15 09:30", periods=count, freq="15min", tz="America/New_York"))
+    monkeypatch.setattr(yf.Ticker, "history", lambda self, **kw: daily if kw["interval"] == "1d" else bars)
+    monkeypatch.setattr("utils.trading_clock.resolve_end_calendar_day_for_market", lambda market: date(2026, 12, 15))
+    frame = pd.DataFrame({"日期": ["2026-12-15"], "收盘": [float("nan")]})
+    ds._repair_us_close(frame, "HD", date(2026, 12, 15))
+    if usable:
+        assert frame.iloc[0][["最高", "收盘", "成交量"]].tolist() == [340.1, 330.34, 3677232]
+    else:
+        assert pd.isna(frame.iloc[0]["收盘"])
+
+
 @pytest.mark.parametrize("single_date,close,volume,valid", [
     ("2026-12-15", 327.68, 39657586, True),
     ("2026-12-14", 327.68, 39657586, False),
