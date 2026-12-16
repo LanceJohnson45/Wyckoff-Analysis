@@ -115,17 +115,34 @@ jobs:
 
       - name: Fetch daily market data
         timeout-minutes: 50
+        env:
+          TARGET_DATE: ${{ steps.target.outputs.target_date }}
         run: |
           echo "::group::Prewarm cache (US)"
           set -o pipefail
           set +e
-          timeout "${FUNNEL_PREWARM_TIMEOUT_MINUTES}m" uv run --frozen --no-dev python -u scripts/funnel_prewarm.py --market us --end-date "${{ steps.target.outputs.target_date }}" --trading-days ${FUNNEL_PREWARM_DAYS} \
-            2>&1 | tee -a ${{ github.workspace }}/logs/funnel_prewarm_us.console.log
-          prewarm_status=${PIPESTATUS[0]}
+          run_us_prewarm() {
+            timeout "$1" uv run --frozen --no-dev python -u scripts/funnel_prewarm.py --market us --end-date "$TARGET_DATE" --trading-days "$FUNNEL_PREWARM_DAYS" \
+              2>&1 | tee -a logs/funnel_prewarm_us.console.log
+            prewarm_status=${PIPESTATUS[0]}
+          }
+          limit="${FUNNEL_PREWARM_TIMEOUT_MINUTES}m"
+          run_us_prewarm "$limit"
+          # 同一交易日复用检查点。仅小范围缺数延后一次，名单异常和大面积故障立即报告。
+          if [ "$prewarm_status" -eq 2 ] && jq -e --arg day "$TARGET_DATE" '
+            .market == "us" and .target_date == $day and .status == "partial" and
+            .universe_warning == "" and (.counts.pending // 0) == 0 and
+            (((.counts.failed // 0) + (.counts.gap_partial // 0)) | . >= 1 and . <= 25)
+          ' "logs/prewarm_us_${TARGET_DATE}_summary.json" >/dev/null; then
+            echo "Retrying incomplete US coverage from checkpoint in 60s"
+            sleep 60
+            limit=3m
+            run_us_prewarm "$limit"
+          fi
           set -e
           echo "::endgroup::"
           if [ "${prewarm_status}" -eq 124 ]; then
-            echo "::error title=Prewarm timeout::US prewarm exceeded ${FUNNEL_PREWARM_TIMEOUT_MINUTES} minutes; partial progress was checkpointed and a same-day rerun will resume it."
+            echo "::error title=Prewarm timeout::US prewarm exceeded ${limit}; partial progress was checkpointed and a same-day rerun will resume it."
           elif [ "${prewarm_status}" -ne 0 ]; then
             echo "::error title=Prewarm failed::US prewarm exited with code ${prewarm_status}."
           fi
