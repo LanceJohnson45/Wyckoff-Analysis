@@ -8,6 +8,35 @@ import pytest
 from scripts.cn_tickflow_batch import _records
 
 
+@pytest.mark.parametrize("recovered", [True, False])
+def test_retry_only_unavailable_batches_after_other_symbols(monkeypatch: pytest.MonkeyPatch, recovered: bool) -> None:
+    """模拟两次 503 后服务恢复，持续不可用时也必须有界退出。"""
+    import asyncio
+    import httpx
+    from unittest.mock import AsyncMock
+    from scripts import cn_tickflow_batch as batch
+
+    calls = []
+    target = date(2026, 12, 15)
+    stamp = int(datetime(2026, 12, 15, tzinfo=batch.CN_TZ).timestamp() * 1000)
+    bar = {"timestamp": [stamp], "open": [10], "high": [11], "low": [9], "close": [10], "volume": [20]}
+
+    def handle(request):
+        symbol = request.url.params["symbols"]
+        calls.append(symbol)
+        if symbol == "600000.SH" and (not recovered or len(calls) <= 2):
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": {symbol: bar}})
+
+    client = httpx.AsyncClient(base_url="https://example.test", transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(batch.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(batch, "BATCH_SIZE", 1)
+    monkeypatch.setattr(batch.asyncio, "sleep", AsyncMock())
+    rows = asyncio.run(batch._download({"600000": {target}, "600519": {target}}, target))
+    assert calls == ["600000.SH", "600000.SH", "600519.SH", "600000.SH"]
+    assert len(rows) == (2 if recovered else 1)
+
+
 def test_batch_rows_keep_only_requested_day_and_valid_prices() -> None:
     """跳过重复日期、错误 OHLC 及停牌零量，同时计算前收盘口径。"""
     tz = ZoneInfo("Asia/Shanghai")

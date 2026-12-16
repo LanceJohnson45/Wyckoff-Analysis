@@ -194,6 +194,7 @@ def _save_prewarm_progress(
         "repaired_ranges": int(repaired_ranges),
         "repaired_rows": int(repaired_rows),
         "ready_symbols": merged_ready_symbols,
+        "suspension_history": previous_market_state.get("suspension_history", {}) if isinstance(previous_market_state, dict) else {},
     }
     _save_prewarm_run_state(state)
     return len(merged_ready_symbols)
@@ -529,6 +530,35 @@ def _prefetch_one(
     return result("suspended" if suspension_evidence else "gap_repaired", rows_written, gap_ranges, len(ignored_ranges))
 
 
+def _remember_cn_suspensions(
+    state: dict, symbols: list[str], dates: list[date], target: date,
+    current: dict[str, SuspensionPeriod], announced: dict[str, set[date]],
+) -> None:
+    """按代码保存已核实的交易日，复牌后只复用目标日以前的证据。"""
+    days = _filter_expected_dates_by_recent_window(dates, end_trade_date=target, max_age_days=_RECENT_GAP_MAX_AGE_DAYS)
+    history = state.get("suspension_history", {})
+    kept = {}
+    for symbol in symbols:
+        if symbol not in history and symbol not in current:
+            continue
+        previous = history.get(symbol, {})
+        period = current.get(symbol)
+        evidence = {}
+        for day in days:
+            key = day.isoformat()
+            old = previous.get(key)
+            if period and period.first_day <= day <= target and period.evidence:
+                evidence[key] = {"through": target.isoformat(), "source": period.evidence}
+            elif (isinstance(old, dict) and old.get("source")
+                  and key <= old.get("through", "") < target.isoformat()):
+                # 同一目标日重跑可能更正先前的停牌记录，只有更早轮次的证据可跨日复用。
+                evidence[key] = old
+                announced.setdefault(symbol, set()).add(day)
+        if evidence:
+            kept[symbol] = evidence
+    state["suspension_history"] = kept
+
+
 def _confirm_historical_suspensions(
     run_dates: list[date], end_day: date, cached_by_symbol: dict[str, set[date]], current: dict[str, SuspensionPeriod], *,
     deadline: float, announced: dict[str, set[date]] | None = None,
@@ -810,6 +840,8 @@ def _main() -> int:
         sym: dates for sym in symbols_to_check
         if (dates := announced_suspension_days(overrides.get((market, sym), {}), run_dates))
     }
+    if market == "cn":
+        _remember_cn_suspensions(run_state.setdefault("cn", {}), normalized, run_dates, end_day, suspensions, announced)
     confirmed_suspended_dates = _confirm_historical_suspensions(
         run_dates, end_day, cached_by_symbol, suspensions, deadline=dispatch_deadline, announced=announced,
     ) if cached_by_symbol else announced
