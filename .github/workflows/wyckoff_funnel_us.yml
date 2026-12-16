@@ -167,8 +167,18 @@ jobs:
           path: data/us_sp500_constituents.json
           key: ${{ env.SP500_SNAPSHOT_CACHE_KEY }}
 
+      - name: Report incomplete US coverage
+        id: coverage_notice
+        if: ${{ failure() && hashFiles('logs/prewarm_us_*_summary.json') != '' }}
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          uv run --frozen --no-dev python -m scripts.market_data_notification \
+            --market us --summary-dir logs --run-status failure --run-url "$RUN_URL"
+
       - name: Notify on failure
-        if: failure()
+        if: ${{ failure() && steps.coverage_notice.outcome != 'success' }}
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
