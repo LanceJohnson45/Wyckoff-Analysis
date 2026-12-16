@@ -29,7 +29,7 @@ def refresh_benchmark(market: str, *, calendar_days: int = 550, end_date: date |
         raise ValueError("市场必须为 cn/us，历史窗口至少200个自然日")
     symbol = BENCHMARK_SYMBOLS[market]
     end = end_date or resolve_end_calendar_day_for_market(market)
-    required_end = _resolve_trading_window(end, 1).end_trade_date if market == "cn" else None
+    required_end = _resolve_trading_window(end, 1).end_trade_date if market == "cn" else end_date
     frame = normalize_hist_df(fetch_index_hist(symbol, end - timedelta(days=calendar_days), end, market=market, min_rows=100, required_end=required_end))
     report = check_kline_quality(frame)
     if not report.ok or len(frame) < 100:
