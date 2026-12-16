@@ -77,6 +77,22 @@ def test_normal_main_suspension_preserves_history_and_rechecks_resumption(mainte
     assert maintenance["requests"] == [("601326", date(2026, 10, 14), date(2026, 10, 15))]
 
 
+def test_resumption_keeps_only_previously_verified_suspension(maintenance: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """复牌后上游可能丢弃上一段停牌，不能因此要求补造停牌日或漏查复牌日。"""
+    days = maintenance["dates"]
+    code = "600999"
+    maintenance["cache"][code] = days[:-3]
+    monkeypatch.setattr("sys.argv", ["prewarm", "--market", "cn", "--symbols", code, "--review-dir", str(maintenance["path"])])
+    monkeypatch.setattr(prewarm, "_job_end_calendar_day", lambda: days[-2])
+    monkeypatch.setattr(prewarm, "fetch_cn_suspensions", lambda target: {
+        code: prewarm.SuspensionPeriod(days[-3], "https://data.eastmoney.com/tfpxx/")})
+    assert prewarm.main() == 0
+    monkeypatch.setattr(prewarm, "_job_end_calendar_day", lambda: days[-1])
+    monkeypatch.setattr(prewarm, "fetch_cn_suspensions", lambda target: {})
+    assert prewarm.main() == 0
+    assert maintenance["requests"] == [(code, days[-1], days[-1])]
+
+
 def test_error_suspension_lookup_failure_does_not_hide_missing_bars(maintenance: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     """【异常值】停牌证据接口失败时，缺失当天日线仍报错。"""
     def fail(*args: object, **kwargs: object) -> None:

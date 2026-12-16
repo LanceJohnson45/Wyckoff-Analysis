@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import deque
 from datetime import date, datetime, time, timedelta
 from math import isfinite
 from pathlib import Path
@@ -114,7 +115,16 @@ async def _download(missing: dict[str, set[date]], target: date) -> list[dict]:
     now = datetime.now(CN_TZ)
     async with httpx.AsyncClient(base_url="https://free-api.tickflow.org", timeout=12) as client:
         symbols = list(missing)
-        for offset in range(0, len(symbols), BATCH_SIZE):
+        batches = deque((offset, 0.0) for offset in range(0, len(symbols), BATCH_SIZE))
+        # 在工作流的八分钟限制前留出入库和覆盖核验时间。
+        deadline = monotonic() + 360
+        while batches:
+            offset, retry_after = batches.popleft()
+            if max(monotonic(), retry_after) >= deadline:
+                LOGGER.warning("cn_tickflow_download_budget_exhausted", remaining=len(batches) + 1)
+                break
+            if retry_after:
+                await asyncio.sleep(max(0, retry_after - monotonic()))
             number = offset // BATCH_SIZE + 1
             chunk = symbols[offset:offset + BATCH_SIZE]
             expected = {normalize_cn_symbol(symbol): missing[symbol] for symbol in chunk}
@@ -124,7 +134,7 @@ async def _download(missing: dict[str, set[date]], target: date) -> list[dict]:
                 "start_time": int(start.timestamp() * 1000), "end_time": int(end.timestamp() * 1000),
             }
             body = None
-            for attempt in range(2):
+            for attempt in range(1 if retry_after else 0, 2):
                 await asyncio.sleep(max(0, MIN_REQUEST_INTERVAL - (monotonic() - last_request)))
                 last_request = monotonic()
                 try:
@@ -142,6 +152,9 @@ async def _download(missing: dict[str, set[date]], target: date) -> list[dict]:
                         raise RuntimeError(f"TickFlow 批次 {number} 请求失败（{reason}）") from None
                     if attempt:
                         LOGGER.warning("cn_tickflow_batch_unavailable", batch=number, symbols=len(chunk), reason=reason)
+                        if not retry_after:
+                            # 短时故障恢复后只重放失败批次，沿用同一限频器。
+                            batches.append((offset, monotonic() + 30))
                     else:
                         await asyncio.sleep(5 if status == 429 else 2)
             if not isinstance(body, dict):
