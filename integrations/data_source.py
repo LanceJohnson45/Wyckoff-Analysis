@@ -16,6 +16,7 @@ import atexit
 import contextlib
 import io
 import json
+from math import isfinite
 import os
 import re
 import socket
@@ -655,6 +656,33 @@ def _fetch_stock_efinance(symbol: str, start: str, end: str) -> pd.DataFrame:
     return df[out_cols].copy()
 
 
+def _repair_us_close(frame: pd.DataFrame, symbol: str, target: date) -> None:
+    """Yahoo 多日行情缺收盘时，仅用同日、已收盘的完整前复权日线替换占位行。"""
+    from utils.trading_clock import resolve_end_calendar_day_for_market
+
+    if not re.fullmatch(r"[A-Z][A-Z0-9-]*", symbol) or target > resolve_end_calendar_day_for_market("us"):
+        return
+    mask = frame["日期"].eq(target.isoformat())
+    if mask.sum() != 1 or not frame.loc[mask, "收盘"].isna().all():
+        return
+    import yfinance as yf
+
+    daily = yf.Ticker(symbol).history(period="1d", interval="1d", auto_adjust=True, actions=True, timeout=8)
+    if len(daily) != 1 or daily.index[0].date() != target:
+        return
+    bar = daily.iloc[0]
+    values = [float(bar[key]) for key in ("Open", "High", "Low", "Close", "Volume")]
+    if not all(isfinite(value) and value > 0 for value in values):
+        return
+    opening, high, low, close, _ = values
+    if not (low <= opening <= high and low <= close <= high):
+        return
+    frame.loc[mask, ["开盘", "最高", "最低", "收盘", "成交量"]] = values
+    if bar.get("Stock Splits", 0) > 0:
+        frame.attrs["split_dates"] = sorted(set(frame.attrs.get("split_dates", [])) | {target.isoformat()})
+    frame.attrs["single_day_repair"] = target.isoformat()
+
+
 def _fetch_stock_yfinance(
     symbol: str,
     start: str,
@@ -744,6 +772,8 @@ def _fetch_stock_yfinance(
     for col in ["开盘", "最高", "最低", "收盘", "成交量"]:
         work[col] = pd.to_numeric(work[col], errors="coerce")
 
+    if pd.isna(work["收盘"].iloc[-1]):
+        _repair_us_close(work, symbol, end_req_ts.date())
     work["成交额"] = work["收盘"] * work["成交量"]
     work["涨跌幅"] = work["收盘"].pct_change(fill_method=None) * 100.0
     work["换手率"] = pd.NA
@@ -1120,6 +1150,10 @@ def fetch_stock_hist(
                 raise RuntimeError("missing required trading dates: empty or invalid schema")
             numeric = frame[columns].apply(pd.to_numeric, errors="coerce")
             valid = numeric.notna().all(axis=1) & numeric["成交量"].ge(0)
+            if market_norm == "us":
+                valid &= numeric.gt(0).all(axis=1) & numeric.lt(float("inf")).all(axis=1)
+                valid &= numeric["最低"].le(numeric[["开盘", "收盘"]].min(axis=1))
+                valid &= numeric["最高"].ge(numeric[["开盘", "收盘"]].max(axis=1))
             present = set(pd.to_datetime(frame.loc[valid, "日期"], errors="coerce").dt.date)
             missing = sorted(set(required_dates) - present)
             if missing:
