@@ -2,6 +2,35 @@
   "version": 1,
   "securities": [
     {
+      "market": "us",
+      "symbol": "AES",
+      "exclude": true,
+      "effective_from": "2026-12-02",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/876661/000087666126000979/ruleprovisionnotice.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "TECH",
+      "exclude": true,
+      "effective_from": "2026-12-02",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/842023/000114036126046493/ef20086889_8k.htm"
+    },
+    {
+      "market": "cn",
+      "symbol": "301661",
+      "listing_date": "2026-12-08",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-12-07/1225710230.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "600180",
+      "suspended_from": "2026-12-01",
+      "suspended_through": "2026-12-03",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-12-04/1225706337.PDF"
+    },
+    {
       "market": "cn",
       "symbol": "000831",
       "suspended_from": "2026-11-02",
