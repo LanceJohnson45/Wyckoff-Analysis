@@ -118,12 +118,59 @@ def validate_item(context: EvidenceContext, item: SelectionItem | ReviewItem) ->
         raise ValueError("缺少该股自身的数值或条件证据")
 
 
+def display_claim_refs(context: EvidenceContext, symbol: str) -> tuple[str, ...]:
+    """为报告补齐固定策略数值；只引用已授权的生产事实，不计算新指标。"""
+    if context.strategy != "martin":
+        return ()
+    prefix = f"martin/{symbol}/"
+    factor_suffixes = (
+        "factors/close",
+        "factors/ema_fast",
+        "factors/ema_middle",
+        "factors/atr",
+        "factors/extension",
+        "factors/range_ratio",
+        "factors/volume_ratio",
+        "factors/rs",
+    )
+    score_refs = tuple(prefix + f"branch_scores/{branch}" for branch in ("mature", "early"))
+    scores = {
+        branch: context.facts[ref].value
+        for branch, ref in zip(("mature", "early"), score_refs)
+        if ref in context.facts and isinstance(context.facts[ref].value, (int, float))
+    }
+    best_branch = max(scores, key=scores.get) if scores else "mature"
+    support_suffixes = (
+        f"branches/{0 if best_branch == 'mature' else 1}/support/kind",
+        f"branches/{0 if best_branch == 'mature' else 1}/support/price",
+    )
+    refs = [*(prefix + suffix for suffix in factor_suffixes), *score_refs]
+    refs.extend(prefix + suffix for suffix in support_suffixes)
+    return tuple(ref for ref in refs if ref in context.facts)
+
+
+def enrich_claims(
+    context: EvidenceContext, decision: SelectionDecision | ReviewDecision
+) -> SelectionDecision | ReviewDecision:
+    """把报告必需的原始数值加入模型claims，保持模型文字与证据契约分离。"""
+    items = []
+    for item in decision.items:
+        existing = {claim.ref for claim in item.claims}
+        additions = tuple(
+            EvidenceClaim(ref=ref, value=context.resolve(ref).value)
+            for ref in display_claim_refs(context, item.symbol)
+            if ref not in existing
+        )
+        items.append(item.model_copy(update={"claims": (*item.claims, *additions)}))
+    return decision.model_copy(update={"items": tuple(items)})
+
+
 def validate_decision(
     context: EvidenceContext, text: str, *, target_selection_id: str | None = None
 ) -> SelectionDecision | ReviewDecision:
     """范围和数值可机械校验，纯文字立场仍只是模型观点。"""
     model = SelectionDecision if context.role == "select" else ReviewDecision
-    decision = model.model_validate_json(text)
+    decision = enrich_claims(context, model.model_validate_json(text))
     if decision.strategy != context.strategy or decision.context_hash != context.content_hash:
         raise ValueError("模型输出引用了其他策略或阶段")
     symbols = [item.symbol for item in decision.items]

@@ -131,6 +131,31 @@ def test_selection_accepts_only_scoped_numeric_claims() -> None:
         validate_decision(context, json.dumps(body))
 
 
+def test_selection_claims_include_fixed_martin_display_values() -> None:
+    import json
+
+    base = make_context()
+    facts = {ref: evidence.model_dump(mode="json") for ref, evidence in base.facts.items()}
+    for suffix, value in (
+        ("factors/ema_fast", 10.5),
+        ("factors/ema_middle", 10.0),
+        ("factors/atr", 0.8),
+        ("factors/extension", 1.2),
+        ("factors/range_ratio", 0.7),
+        ("factors/volume_ratio", 0.9),
+        ("factors/rs", 3.4),
+        ("branches/0/support/kind", "ema_fast"),
+        ("branches/0/support/price", 10.5),
+    ):
+        ref = f"martin/AAPL/{suffix}"
+        facts[ref] = {"ref": ref, "symbol": "AAPL", "value": value}
+    context = make_context(facts=facts)
+    decision = validate_decision(context, json.dumps(decision_body(context)))
+    refs = {claim.ref for claim in decision.items[0].claims}
+    assert "martin/AAPL/factors/ema_fast" in refs
+    assert "martin/AAPL/branches/0/support/price" in refs
+
+
 @pytest.mark.parametrize("value", [1, 1.0, "true", None])
 def test_boolean_fact_is_not_a_numeric_or_string_claim(value: object) -> None:
     import json

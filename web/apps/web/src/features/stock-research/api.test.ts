@@ -19,7 +19,7 @@ function fixtureReport(): ResearchReport {
     report_id: REPORT, revision: 3, create_time: '2026-11-23T22:00:00+08:00', content_hash: 'a'.repeat(64),
     run: { run_id: RUN, market: 'us', target_session: '2026-11-23', as_of: '2026-11-20', snapshot_id: SNAPSHOT, snapshot_hash: 'b'.repeat(64), report_due: '2026-11-23T21:30:00+08:00', observed_at: '2026-11-23T22:00:00+08:00', late: true, preview: true, status: 'completed', error_code: null,
       companies: [{ symbol: 'AAPL', name: 'Apple' }], quality: { passed: true, coverage: 1, aligned_count: 1, universe_count: 1, issues: [], limitations: ['synthetic interface fixture'] },
-      selections: [{ id: SELECTION, strategy: 'martin', source: 'model', decision: { role: 'select', strategy: 'martin', context_hash: 'c'.repeat(64), empty_reason: null, items: [{ symbol: 'AAPL', rationale: point, risks: [point], confirmation_conditions: [point], claims: [{ ref: 'martin/AAPL/factors/close', value: 11 }] }] } }],
+      selections: [{ id: SELECTION, strategy: 'martin', source: 'model', decision: { role: 'select', strategy: 'martin', context_hash: 'c'.repeat(64), empty_reason: null, items: [{ symbol: 'AAPL', rationale: point, risks: [point], confirmation_conditions: [point], claims: [{ ref: 'martin/AAPL/factors/close', value: 11 }, { ref: 'martin/AAPL/factors/ema_fast', value: 10.5 }, { ref: 'martin/AAPL/branches/mature/support/price', value: 9.8 }] }] } }],
       reviews: [{ id: REVIEW, strategy: 'wyckoff', source: 'model', decision: { role: 'review', strategy: 'wyckoff', context_hash: 'd'.repeat(64), target_selection_id: SELECTION, items: [{ symbol: 'AAPL', stance: 'concern', rationale: point, objections: [point], confirmation_conditions: [], claims: [{ ref: 'bar/stock/AAPL/2026-11-20/close', value: 11 }], data_limitations: [] }] } }], stages: [],
     },
   })
@@ -77,6 +77,8 @@ describe('研究报告契约', () => {
     expect(html).toContain('Wyckoff 量价结构 · 质疑')
     expect(html).toContain('迟到报告')
     expect(html).toContain('实际行情 2026-11-20')
+    expect(html).toContain('EMA快线=10.5')
+    expect(html).toContain('支撑价=9.8')
     expect(html).toContain('&lt;img')
     expect(html).not.toContain('<img src=x')
   })

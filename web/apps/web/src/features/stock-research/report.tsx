@@ -57,9 +57,10 @@ function StrategyReport({ run, strategy }: { run: ResearchRun; strategy: Strateg
 
 function InitialReason({ item }: { item: SelectionItem }) {
   return <div className="mt-3 space-y-2 text-xs leading-relaxed">
-    <p>{item.rationale.text}</p>
-    {item.risks.map((point, index) => <p key={index} className="text-muted-foreground">风险 · {point.text}</p>)}
-    {item.confirmation_conditions.map((point, index) => <p key={index}>待确认 · {point.text}</p>)}
+    <PointWithClaims point={item.rationale} claims={item.claims} />
+    {item.risks.map((point, index) => <PointWithClaims key={index} point={point} claims={item.claims} prefix="风险 · " muted />)}
+    {item.confirmation_conditions.map((point, index) => <PointWithClaims key={index} point={point} claims={item.claims} prefix="待确认 · " />)}
+    <VisibleClaims claims={item.claims} points={[item.rationale, ...item.risks, ...item.confirmation_conditions]} />
     <EvidenceDetails points={[item.rationale, ...item.risks, ...item.confirmation_conditions]} claims={item.claims} />
   </div>
 }
@@ -67,12 +68,52 @@ function InitialReason({ item }: { item: SelectionItem }) {
 function CrossOpinion({ item, strategy }: { item: ReviewItem; strategy: Strategy }) {
   const labels = { support: '支持', concern: '质疑', insufficient_evidence: '证据不足' }
   return <div className="mt-3 space-y-2 border-t border-border pt-3 text-xs leading-relaxed" aria-label={`${strategyLabels[strategy]}交叉评议`}>
-    <p className="font-medium">{strategyLabels[strategy]} · {labels[item.stance]}</p><p>{item.rationale.text}</p>
-    {item.objections.map((point, index) => <p key={index} className="text-muted-foreground">异议 · {point.text}</p>)}
-    {item.confirmation_conditions.map((point, index) => <p key={index}>待确认 · {point.text}</p>)}
+    <p className="font-medium">{strategyLabels[strategy]} · {labels[item.stance]}</p><PointWithClaims point={item.rationale} claims={item.claims} />
+    {item.objections.map((point, index) => <PointWithClaims key={index} point={point} claims={item.claims} prefix="异议 · " muted />)}
+    {item.confirmation_conditions.map((point, index) => <PointWithClaims key={index} point={point} claims={item.claims} prefix="待确认 · " />)}
+    <VisibleClaims claims={item.claims} points={[item.rationale, ...item.objections, ...item.confirmation_conditions]} />
     <EvidenceDetails points={[item.rationale, ...item.objections, ...item.confirmation_conditions]} claims={item.claims} />
     {item.data_limitations.length > 0 && <details className="text-muted-foreground"><summary className="cursor-pointer">评议数据限制</summary><ul className="mt-2 space-y-1">{item.data_limitations.map((text) => <li key={text}>{text}</li>)}</ul></details>}
   </div>
+}
+
+type Claim = SelectionItem['claims'][number]
+
+function claimLabel(ref: string): string {
+  const key = ref.split('/').at(-1) || ref
+  const labels: Record<string, string> = {
+    close: '收盘价', high: '最高价', low: '最低价', volume: '成交量',
+    ema_fast: 'EMA快线', ema_middle: 'EMA中线', ema_slow: 'EMA慢线', atr: 'ATR', adr: 'ADR',
+    extension: '延伸度(ATR)', range_ratio: '波幅比', volume_ratio: '成交量比', rs: '相对强度',
+    return_20: '20日动量', return_60: '60日动量', score: '分支得分', qualified: '分支合格',
+    support: '支撑条件', price: ref.includes('/support/') ? '支撑价' : '价格',
+    platform: '突破平台', retest_episodes: '回踩次数', invalidated: '结构失效', invalidation_reference: '失效参考价',
+    first_retest: '首次回踩', contraction: '缩量整理', pullback: '回踩条件', trend: '趋势条件',
+  }
+  return labels[key] || key
+}
+
+function claimValue(value: Claim['value']): string {
+  if (value === null) return '缺失'
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'number') return value.toLocaleString('zh-CN', { maximumFractionDigits: 6 })
+  return value
+}
+
+function pointClaims(point: ResearchPoint, claims: Claim[]): Claim[] {
+  return claims.filter((claim) => point.evidence_refs.includes(claim.ref))
+}
+
+function PointWithClaims({ point, claims, prefix = '', muted = false }: { point: ResearchPoint; claims: Claim[]; prefix?: string; muted?: boolean }) {
+  const values = pointClaims(point, claims)
+  return <p className={muted ? 'text-muted-foreground' : undefined}>{prefix}{point.text}{values.length > 0 && <span className="ml-1 text-foreground">（{values.map((claim) => `${claimLabel(claim.ref)}=${claimValue(claim.value)}`).join('；')}）</span>}</p>
+}
+
+function VisibleClaims({ claims, points }: { claims: Claim[]; points: ResearchPoint[] }) {
+  const referenced = new Set(points.flatMap((point) => point.evidence_refs))
+  const remaining = claims.filter((claim) => !referenced.has(claim.ref))
+  if (remaining.length === 0) return null
+  return <p className="text-muted-foreground">关键数值 · {remaining.map((claim) => `${claimLabel(claim.ref)}=${claimValue(claim.value)}`).join('；')}</p>
 }
 
 function EvidenceDetails({ points, claims }: { points: ResearchPoint[]; claims: SelectionItem['claims'] }) {
