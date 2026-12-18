@@ -448,7 +448,6 @@ class TestFunnelPrewarm:
         root = Path(__file__).resolve().parent.parent
         for workflow_name in (
             "wyckoff_funnel.yml",
-            "wyckoff_funnel_us.yml",
             "wyckoff_funnel_hk.yml",
         ):
             workflow = (root / ".github" / "workflows" / workflow_name).read_text()
@@ -460,7 +459,7 @@ class TestFunnelPrewarm:
         from pathlib import Path
 
         root = Path(__file__).resolve().parent.parent
-        for workflow_name in ("wyckoff_funnel_us.yml", "us_data_source_smoke.yml"):
+        for workflow_name in ("us_data_source_smoke.yml",):
             workflow = (root / ".github" / "workflows" / workflow_name).read_text()
             assert "TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}" in workflow
             assert "TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}" in workflow

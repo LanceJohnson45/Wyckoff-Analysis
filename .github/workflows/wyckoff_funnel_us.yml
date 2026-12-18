@@ -2,7 +2,6 @@ name: US Daily Market Data
 
 on:
   schedule:
-    # 美东周二至周六凌晨，更新前一交易日的完整日线。
     - cron: "23 0 * * 2-6"
       timezone: America/New_York
   workflow_dispatch:
@@ -17,12 +16,22 @@ on:
         type: boolean
         default: false
 
+  workflow_call:
+    inputs:
+      end_date:
+        type: string
+        required: false
+        default: ""
+      check_space_only:
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
 concurrency:
   group: ${{ inputs.check_space_only && 'disk-check-us' || 'daily-job-us' }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   storage:
@@ -53,16 +62,11 @@ jobs:
   run:
     if: ${{ !inputs.check_space_only }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 40
     env:
       PYTHONUNBUFFERED: "1"
-      TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
-      # 兼容历史仓库密钥拼写；新配置统一使用 TICKFLOW_API_KEY。
-      TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}
-      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      TZ: Asia/Shanghai
+      MASSIVE_API_KEY: ${{ secrets.MASSIVE_API_KEY }}
       PG_ENABLED: "1"
       PG_HOST: ${{ secrets.PG_HOST }}
       PG_PORT: ${{ secrets.PG_PORT }}
@@ -71,51 +75,15 @@ jobs:
       PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
       PG_SSLMODE: ${{ secrets.PG_SSLMODE }}
       PG_DSN: ${{ secrets.PG_DSN }}
-      DATA_SOURCE_DEBUG: "1"
-      FUNNEL_MARKET: "us"
-      FUNNEL_POOL_MODE: "sp500"
-      FUNNEL_EXECUTOR_MODE: "thread"
-      FUNNEL_MAX_WORKERS: "3"
-      FUNNEL_BATCH_SIZE: "60"
-      FUNNEL_FETCH_RETRIES: "2"
-      FUNNEL_BATCH_TIMEOUT: "300"
-      FUNNEL_PREWARM_DAYS: "320"
-      FUNNEL_PREWARM_TIMEOUT_MINUTES: "45"
-      US_SP500_SYNC_BOOTSTRAP_DAYS: "360"
-      US_SP500_BATCH_SIZE: "40"
-      US_SP500_SLEEP_SECONDS: "0.5"
-      SP500_SNAPSHOT_CACHE_KEY: us-sp500-snapshot-${{ github.ref_name }}-${{ github.run_id }}
-      TZ: America/New_York
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Restore S&P500 snapshot cache
-        id: restore-sp500-snapshot
-        uses: actions/cache/restore@v4
-        with:
-          path: data/us_sp500_constituents.json
-          key: ${{ env.SP500_SNAPSHOT_CACHE_KEY }}
-          restore-keys: |
-            us-sp500-snapshot-${{ github.ref_name }}-
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
-
       - name: Install dependencies
         run: |
-          echo "::group::Install packages"
           python -m pip install uv==0.12.5
           uv sync --frozen --no-dev
-          echo "::endgroup::"
-
-      - name: Verify PostgreSQL target
-        run: |
-          uv run --frozen --no-dev python -c "from integrations.postgres_base import postgres_configured; raise SystemExit(0 if postgres_configured() else 'PG连接配置缺失，请配置同一本机同步使用的数据库；不会回退到Supabase')"
-
       - name: Check database volume without blocking daily updates
         continue-on-error: true
         timeout-minutes: 2
@@ -123,144 +91,34 @@ jobs:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           PGCONNECT_TIMEOUT: "10"
         run: uv run --frozen --no-dev python -m scripts.market_disk_guard
-
-      - name: Prepare logs dir
-        run: mkdir -p logs
-
-      - name: Verify completed US daily bars
-        id: target
-        timeout-minutes: 2
+      - name: Fetch Massive full US market daily bars
         env:
           INPUT_END_DATE: ${{ inputs.end_date }}
         run: |
+          mkdir -p logs/massive_us
           set -o pipefail
-          uv run --frozen --no-dev python -m scripts.us_market_target --end-date "$INPUT_END_DATE" \
-            2>&1 | tee logs/us_market_target.log
-
-      - name: Sync S&P500 constituents
-        run: |
-          echo "::group::Sync S&P 500 Constituents"
-          set -o pipefail
-          uv run --frozen --no-dev python -u scripts/us_sp500_maintenance.py sync --bootstrap-new --bootstrap-trading-days ${US_SP500_SYNC_BOOTSTRAP_DAYS} --batch-size ${US_SP500_BATCH_SIZE} --sleep-seconds ${US_SP500_SLEEP_SECONDS} \
-            2>&1 | tee -a ${{ github.workspace }}/logs/us_sp500_sync.console.log
-          echo "::endgroup::"
-
-      - name: Restore prewarm state
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            data/funnel_prewarm_state.json
-            data/yfinance_shares_cache.json
-          key: funnel-prewarm-state-us-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            funnel-prewarm-state-us-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-
-
-      - name: Fetch daily market data
-        timeout-minutes: 50
-        env:
-          TARGET_DATE: ${{ steps.target.outputs.target_date }}
-        run: |
-          echo "::group::Prewarm cache (US)"
-          set -o pipefail
-          set +e
-          run_us_prewarm() {
-            timeout "$1" uv run --frozen --no-dev python -u scripts/funnel_prewarm.py --market us --end-date "$TARGET_DATE" --trading-days "$FUNNEL_PREWARM_DAYS" \
-              2>&1 | tee -a logs/funnel_prewarm_us.console.log
-            prewarm_status=${PIPESTATUS[0]}
-          }
-          limit="${FUNNEL_PREWARM_TIMEOUT_MINUTES}m"
-          run_us_prewarm "$limit"
-          # 同一交易日复用检查点。仅小范围缺数延后一次，名单异常和大面积故障立即报告。
-          if [ "$prewarm_status" -eq 2 ] && jq -e --arg day "$TARGET_DATE" '
-            .market == "us" and .target_date == $day and .status == "partial" and
-            .universe_warning == "" and (.counts.pending // 0) == 0 and
-            (((.counts.failed // 0) + (.counts.gap_partial // 0)) | . >= 1 and . <= 25)
-          ' "logs/prewarm_us_${TARGET_DATE}_summary.json" >/dev/null; then
-            echo "Retrying incomplete US coverage from checkpoint in 60s"
-            sleep 60
-            limit=3m
-            run_us_prewarm "$limit"
+          extra=()
+          if [ -n "$INPUT_END_DATE" ]; then
+            extra+=(--end-date "$INPUT_END_DATE")
           fi
-          set -e
-          echo "::endgroup::"
-          if [ "${prewarm_status}" -eq 124 ]; then
-            echo "::error title=Prewarm timeout::US prewarm exceeded ${limit}; partial progress was checkpointed and a same-day rerun will resume it."
-          elif [ "${prewarm_status}" -ne 0 ]; then
-            echo "::error title=Prewarm failed::US prewarm exited with code ${prewarm_status}."
-          fi
-          exit "${prewarm_status}"
-
-      - name: Refresh analysis benchmark daily bars
-        if: ${{ !cancelled() && steps.target.outcome == 'success' }}
-        timeout-minutes: 5
-        run: |
-          set -o pipefail
-          uv run --frozen --no-dev python -u scripts/refresh_market_benchmarks.py --market us --end-date "${{ steps.target.outputs.target_date }}" \
-            2>&1 | tee logs/benchmark_us.console.log
-
-      - name: Save prewarm state
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            data/funnel_prewarm_state.json
-            data/yfinance_shares_cache.json
-          key: funnel-prewarm-state-us-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Upload artifacts
+          uv run --frozen --no-dev python scripts/massive_us_daily.py --daily "${extra[@]}" \
+            2>&1 | tee logs/massive_us/console.log
+      - name: Upload market data report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: daily-job-us-logs-${{ github.run_number }}
           path: |
-            logs/*.log
-            logs/prewarm_*.csv
-            logs/prewarm_*.json
+            logs/massive_us/*.json
+            logs/massive_us/*.log
           retention-days: 7
           if-no-files-found: warn
-
-      - name: Save S&P500 snapshot cache
+      - name: Notify market data result
         if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: data/us_sp500_constituents.json
-          key: ${{ env.SP500_SNAPSHOT_CACHE_KEY }}
-
-      - name: Report incomplete US coverage
-        id: coverage_notice
-        if: ${{ failure() && hashFiles('logs/prewarm_us_*_summary.json') != '' }}
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_STATUS: ${{ job.status }}
         run: |
           uv run --frozen --no-dev python -m scripts.market_data_notification \
-            --market us --summary-dir logs --run-status failure --run-url "$RUN_URL"
-
-      - name: Notify on failure
-        if: ${{ failure() && steps.coverage_notice.outcome != 'success' }}
-        env:
-          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          WORKFLOW: ${{ github.workflow }}
-          REF: ${{ github.ref_name }}
-        run: |
-          python -c "
-          import os, urllib.request, json
-          url = os.environ.get('FEISHU_WEBHOOK_URL', '')
-          if not url:
-            print('FEISHU_WEBHOOK_URL 未配置，跳过失败通知')
-            exit(0)
-          content = '**Run**: ' + os.environ.get('RUN_URL', '') + '\n**Workflow**: ' + os.environ.get('WORKFLOW', '') + '\n**Branch**: ' + os.environ.get('REF', '')
-          payload = {
-            'msg_type': 'interactive',
-            'card': {
-              'header': {'title': {'tag': 'plain_text', 'content': '❌ US 定时任务失败'}},
-              'elements': [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': content}}]
-            }
-          }
-          req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
-          try:
-            urllib.request.urlopen(req, timeout=10)
-          except Exception as e:
-            print('warning: 失败通知发送异常:', e)
-          "
+            --market us --summary-dir logs/massive_us --run-status "$RUN_STATUS" --run-url "$RUN_URL"
