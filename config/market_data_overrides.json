@@ -19,6 +19,16 @@
     },
     {
       "market": "cn",
+      "symbol": "002717",
+      "suspended_from": "2026-10-13",
+      "suspended_through": "2026-12-13",
+      "exclude": true,
+      "effective_from": "2026-12-14",
+      "reason": "confirmed_delisted",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-10-13/1225602315.PDF https://static.cninfo.com.cn/finalpage/2026-12-12/1225722896.PDF"
+    },
+    {
+      "market": "cn",
       "symbol": "301661",
       "listing_date": "2026-12-08",
       "evidence": "https://static.cninfo.com.cn/finalpage/2026-12-07/1225710230.PDF"

@@ -210,9 +210,10 @@ def main() -> int:
     from scripts.funnel_prewarm import _load_cn_universe, _resolve_trading_window, _expected_trade_dates
     from scripts.prewarm_workers import bounded_call
 
-    items, warnings = bounded_call(_load_cn_universe, timeout=180)
     window = bounded_call(_resolve_trading_window, end_calendar_day=args.target_date, trading_days=args.trading_days, timeout=180)
     dates = bounded_call(_expected_trade_dates, window, "cn", timeout=180)
+    previous = max((day for day in dates if day < window.end_trade_date), default=None)
+    items, warnings = bounded_call(_load_cn_universe, window.end_trade_date, previous, timeout=180)
     plan = create_plan(items, target_date=window.end_trade_date, window_start=window.start_trade_date,
                        trade_dates=dates, trading_days=args.trading_days, batch_size=args.batch_size,
                        universe_warning="; ".join(warnings))

@@ -596,10 +596,18 @@ def _parse_manual_symbols(raw: str) -> list[str]:
     return [x.strip() for x in str(raw or "").split(",") if x.strip()]
 
 
-def _load_cn_universe() -> tuple[list[dict[str, str]], list[str]]:
+def _load_cn_universe(target: date | None = None, previous: date | None = None) -> tuple[list[dict[str, str]], list[str]]:
     """在隔离进程内取得名单及降级警告，避免回调状态丢失。"""
     warnings: list[str] = []
-    items = get_all_stocks(force_refresh=True, on_warning=warnings.append)
+
+    def reconcile(records: list[dict[str, str]]) -> list[dict[str, str]]:
+        from integrations.market_data_policy import reconcile_cn_fallback
+        from scripts.cn_tickflow_batch import load_traded_cn_symbols
+
+        traded = load_traded_cn_symbols(previous) if previous else set()
+        return reconcile_cn_fallback(records, target or _job_end_calendar_day(), traded)
+
+    items = get_all_stocks(force_refresh=True, on_warning=warnings.append, reconcile_sina=reconcile)
     return items, warnings
 
 
@@ -689,7 +697,7 @@ def _main() -> int:
         symbols = _parse_manual_symbols(args.symbols)
         stats = {"pool_mode": "cli_symbols"}
     elif market == "cn" and args.universe == "all":
-        items, universe_warnings = bounded_call(_load_cn_universe, timeout=min(180, max(run_deadline - time.monotonic(), 0.01)))
+        items, universe_warnings = bounded_call(_load_cn_universe, end_day, timeout=min(180, max(run_deadline - time.monotonic(), 0.01)))
         symbols = [item["code"] for item in items]
         stats = {"pool_mode": "all_cn", "names": {item["code"]: item.get("name", "") for item in items}, "universe_warning": "; ".join(universe_warnings)}
     else:

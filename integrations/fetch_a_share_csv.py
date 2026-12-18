@@ -220,7 +220,10 @@ def _stock_name_from_code(symbol: str) -> str:
     return str(row.iloc[0])
 
 
-def get_all_stocks(*, force_refresh: bool = False, on_warning: Callable[[str], None] | None = None) -> list[dict[str, str]]:
+def get_all_stocks(
+    *, force_refresh: bool = False, on_warning: Callable[[str], None] | None = None,
+    reconcile_sina: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None,
+) -> list[dict[str, str]]:
     """
     Get all A-share stock codes and names.
     Returns:
@@ -290,6 +293,8 @@ def get_all_stocks(*, force_refresh: bool = False, on_warning: Callable[[str], N
         except Exception as fallback_error:
             structlog.get_logger().warning("stock_list_sina_failed", error=str(fallback_error))
         else:
+            if reconcile_sina is not None:
+                records = reconcile_sina(records)
             try:
                 _atomic_json_dump(cache_path, records)
             except OSError as cache_error:

@@ -57,6 +57,22 @@ def _cached_days(engine: Engine, symbols: list[str], start: date, end: date) -> 
         return {symbol: set(days) for symbol, days in connection.execute(query)}
 
 
+def load_traded_cn_symbols(day: date) -> set[str]:
+    """用上一交易日有实际成交的 A 股校验备用名单，零量占位行不作依据。"""
+    if not postgres_enabled():
+        return set()
+    query = select(CACHE.c.symbol).where(
+        CACHE.c.date == day, CACHE.c.adjust == "qfq", CACHE.c.volume > 0,
+        CACHE.c.symbol.op("~")(r"^(00|30|60)[0-9]{4}$"),
+    )
+    engine = _cache_engine()
+    try:
+        with engine.connect() as connection:
+            return set(connection.scalars(query))
+    finally:
+        engine.dispose()
+
+
 def load_cn_cache_days(symbols: list[str], start: date, end: date) -> dict[str, set[date]]:
     """为冻结批次一次读取缓存日期，避免对每只股票各连一次数据库。"""
     engine = _cache_engine()

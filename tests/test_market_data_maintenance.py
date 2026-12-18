@@ -711,7 +711,11 @@ def test_normal_batch_plan_cli_emits_frozen_matrix(maintenance: dict, monkeypatc
     plan_file = maintenance["path"] / "plan.json"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setattr(prewarm_workers, "bounded_call", lambda function, *args, timeout, **kwargs: function(*args, **kwargs))
-    monkeypatch.setattr(prewarm, "_load_cn_universe", lambda: ([{"code": "600000"}, {"code": "000002"}], []))
+    def universe(day: date, previous: date) -> tuple[list[dict[str, str]], list[str]]:
+        assert (day, previous) == (target, maintenance["dates"][-2])
+        return [{"code": "600000"}, {"code": "000002"}], []
+
+    monkeypatch.setattr(prewarm, "_load_cn_universe", universe)
     monkeypatch.setattr("sys.argv", ["batches", "plan", "--target-date", str(target), "--batch-size", "1", "--output", str(plan_file)])
 
     assert batches.main() == 0
