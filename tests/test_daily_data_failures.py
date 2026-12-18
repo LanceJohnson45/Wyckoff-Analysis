@@ -233,3 +233,21 @@ def test_normal_benchmark_uses_frozen_batch_target(monkeypatch: pytest.MonkeyPat
 
     assert rows == len(_frame())
     assert requested == [(target, target)]
+
+
+def test_extra_cn_indexes_written_and_failure_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """【异常值】单个大盘指数拉取失败只记录，其余指数仍以独立INDEX键写入。"""
+    from scripts import refresh_market_benchmarks as benchmark
+
+    writes: list[str] = []
+
+    def refresh(market: str, *, end_date: object = None, symbol: str | None = None) -> int:
+        if symbol == "399001":
+            raise RuntimeError("boom")
+        writes.append(f"INDEX:CN:{symbol}")
+        return 120
+
+    monkeypatch.setattr(benchmark, "refresh_benchmark", refresh)
+    result = benchmark.refresh_extra_cn_indexes()
+    assert "INDEX:CN:000001" in writes and "INDEX:CN:399006" in writes
+    assert str(result["399001"]).startswith("failed")

@@ -54,7 +54,13 @@ export interface KlineRow {
   volume: number
 }
 
-export type DailyMarketReader = (symbols: string[], count: number, index?: boolean) => Promise<Record<string, KlineRow[]>>
+export interface MarketBreadth { date: string; total: number; up: number; down: number; flat: number; up5: number; down5: number }
+
+export interface DailyMarketReader {
+  (symbols: string[], count: number, index?: boolean): Promise<Record<string, KlineRow[]>>
+  /** 全市场涨跌家数（行情库个股日线聚合）；样本不足或不可用时为 null。 */
+  breadth?: () => Promise<MarketBreadth | null>
+}
 
 export interface ToolDeps {
   market?: DailyMarketReader
@@ -697,7 +703,7 @@ export async function execMarketOverview(deps: ToolDeps): Promise<string> {
     .order('trade_date', { ascending: false })
     .limit(3)
 
-  if (!data || data.length === 0) return '暂无最新市场信号数据'
+  if (!data || data.length === 0) return (await execMarketOverviewFromBars(deps)) ?? '暂无最新市场信号数据'
 
   const merged: Record<string, unknown> = { ...data[0] }
   for (const row of data) {
@@ -740,6 +746,42 @@ export async function execMarketOverview(deps: ToolDeps): Promise<string> {
     body ? body : '',
     freshness,
   ].filter(Boolean).join('\n')
+}
+
+const OVERVIEW_INDEXES: Array<{ code: string; name: string }> = [
+  { code: '000001.SH', name: '上证指数' }, { code: '399001.SZ', name: '深证成指' },
+  { code: '399006.SZ', name: '创业板指' }, { code: '000300.SH', name: '沪深300' },
+  { code: '000016.SH', name: '上证50' }, { code: '000905.SH', name: '中证500' },
+]
+
+/** market_signal_daily 无数据时，用行情库指数日线与全市场涨跌家数兜底，并写明缺失项。 */
+async function execMarketOverviewFromBars(deps: ToolDeps): Promise<string | null> {
+  if (!deps.market) return null
+  const bars = await deps.market(OVERVIEW_INDEXES.map(i => i.code), 21, true).catch(() => ({} as Record<string, KlineRow[]>))
+  const lines: string[] = []
+  const missing: string[] = []
+  let day = ''
+  for (const { code, name } of OVERVIEW_INDEXES) {
+    const rows = bars[code] ?? []
+    const last = rows[rows.length - 1]
+    const prev = rows[rows.length - 2]
+    if (!last || !prev || prev.close <= 0) { missing.push(name); continue }
+    if (last.date > day) day = last.date
+    const pct = (last.close / prev.close - 1) * 100
+    const avg20 = rows.slice(0, -1).reduce((s, r) => s + r.volume, 0) / Math.max(rows.length - 1, 1)
+    const ratio = avg20 > 0 ? last.volume / avg20 : 0
+    lines.push(`${name}：${last.close.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)，量比(对前${rows.length - 1}日均量) ${ratio.toFixed(2)}，日期 ${last.date}`)
+  }
+  const breadth = await deps.market.breadth?.().catch(() => null)
+  if (lines.length === 0 && !breadth) return null
+  const out = ['市场信号表暂无记录，以下直接取自行情库日线（非 regime 判定）：', day ? `数据日期：${day}` : '', ...lines]
+  if (breadth) {
+    out.push(`市场广度(${breadth.date}，样本${breadth.total}只)：上涨 ${breadth.up} / 下跌 ${breadth.down} / 平 ${breadth.flat}；涨超5% ${breadth.up5} 只，跌超5% ${breadth.down5} 只`)
+  } else {
+    out.push('市场广度：行情库暂无足量个股日线，涨跌家数缺失，不要据此推断全市场广度。')
+  }
+  if (missing.length) out.push(`缺失指数：${missing.join('、')}`)
+  return out.filter(Boolean).join('\n')
 }
 
 type MarketIndexKey = 'sse' | 'csi300' | 'szse' | 'chinext'

@@ -1,4 +1,4 @@
-import type { DailyMarketReader, KlineRow } from '@wyckoff/shared'
+import type { DailyMarketReader, KlineRow, MarketBreadth } from '@wyckoff/shared'
 import postgres from 'postgres'
 
 export function marketKey(raw: string, index = false): string {
@@ -19,7 +19,7 @@ export function createMarketReader(dsn: string): DailyMarketReader {
     connection: { default_transaction_read_only: true, statement_timeout: 15000 },
     onnotice: () => {},
   })
-  return async (symbols, count, index = false) => {
+  const reader: DailyMarketReader = async (symbols, count, index = false) => {
     const requested = [...new Set(symbols)]
     if (!requested.length) return {}
     if (requested.length > 100 || !Number.isInteger(count) || count < 1 || count > 1000) throw new Error('日线范围无效')
@@ -56,4 +56,27 @@ export function createMarketReader(dsn: string): DailyMarketReader {
     }
     return Object.fromEntries(requested.map((s, i) => [s, grouped.get(keys[i]!) ?? []]))
   }
+  let cached: { at: number; value: MarketBreadth } | null = null
+  reader.breadth = async () => {
+    if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value
+    // 以沪深300最新交易日为锚点，避免对全表 max(date) 扫描；A股个股缓存按该日聚合涨跌家数。
+    const [anchor] = await sql<{ date: string }[]>`
+      SELECT to_char(max(date), 'YYYY-MM-DD') AS date FROM public.stock_hist_cache
+      WHERE symbol = 'INDEX:CN:000300' AND adjust = 'qfq' AND date <= current_date`
+    if (!anchor?.date) return null
+    const [row] = await sql<{ total: number; up: number; down: number; flat: number; up5: number; down5: number }[]>`
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE pct_chg > 0)::int AS up,
+        count(*) FILTER (WHERE pct_chg < 0)::int AS down,
+        count(*) FILTER (WHERE pct_chg = 0)::int AS flat,
+        count(*) FILTER (WHERE pct_chg >= 5)::int AS up5,
+        count(*) FILTER (WHERE pct_chg <= -5)::int AS down5
+      FROM public.stock_hist_cache
+      WHERE date = ${anchor.date}::date AND adjust = 'qfq' AND symbol ~ '^[0-9]{6}$' AND pct_chg IS NOT NULL`
+    if (!row || row.total < 1000) return null // 覆盖不足时不输出，防止拿残缺样本当全市场广度
+    const value: MarketBreadth = { date: anchor.date, ...row }
+    cached = { at: Date.now(), value }
+    return value
+  }
+  return reader
 }
