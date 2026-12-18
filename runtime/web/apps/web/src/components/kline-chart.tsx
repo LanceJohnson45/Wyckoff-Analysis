@@ -234,7 +234,9 @@ function useVolumeProfileOverlay(
     if (!refs || !overlay || !active) return
     const primitive = new VolumeProfilePrimitive(overlay)
     refs.candle.attachPrimitive(primitive)
-    return () => { refs.candle.detachPrimitive(primitive) }
+    return () => {
+      if (chartRefs.current === refs) refs.candle.detachPrimitive(primitive)
+    }
   }, [chartRefs, overlay, active])
 }
 
@@ -263,7 +265,9 @@ function useAnchoredVwapOverlay(
       loLine.setData(overlay.avwapLowSeries.map((p) => ({ time: p.date as Time, value: p.value })))
       added.push(loLine)
     }
-    return () => { added.forEach((s) => refs.chart.removeSeries(s)) }
+    return () => {
+      if (chartRefs.current === refs) added.forEach((s) => refs.chart.removeSeries(s))
+    }
   }, [chartRefs, overlay, active])
 }
 
@@ -282,7 +286,9 @@ function useBollingerOverlay(chartRefs: React.MutableRefObject<ChartRefs | null>
       upper.setData(toLine(boll.upper)); mid.setData(toLine(boll.middle)); lower.setData(toLine(boll.lower))
       bollRefs.push(upper, mid, lower)
     }
-    return () => { bollRefs.forEach((s) => refs.chart.removeSeries(s)) }
+    return () => {
+      if (chartRefs.current === refs) bollRefs.forEach((s) => refs.chart.removeSeries(s))
+    }
   }, [chartRefs, data, active])
 }
 
@@ -332,6 +338,7 @@ function useChartPlanOverlay(
     refs.chart.timeScale().fitContent()
 
     return () => {
+      if (chartRefs.current !== refs) return
       if (zonePrimitive) refs.candle.detachPrimitive(zonePrimitive)
       added.forEach((series) => refs.chart.removeSeries(series))
     }
