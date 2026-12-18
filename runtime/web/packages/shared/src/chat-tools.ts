@@ -64,6 +64,8 @@ export interface DailyMarketReader {
 
 export interface ToolDeps {
   market?: DailyMarketReader
+  /** 服务端懒加载基本面（美股 SEC EDGAR / A 股东财 F10，带数据库缓存）。 */
+  fundamentals?: (code: string) => Promise<ValueSnapshot>
   supabase: SupabaseClient
   fetch: typeof globalThis.fetch
   generateText: typeof GenerateTextFn
@@ -531,6 +533,7 @@ export async function fetchKlineForAgent(
 }
 
 export async function fetchValueSnapshotForAgent(deps: ToolDeps, code: string, keys: { tickflow: string | null; tushare: string | null }): Promise<ValueSnapshot> {
+  if (deps.fundamentals) return deps.fundamentals(code)
   return fetchValueSnapshotWithFetch(deps.fetch, code, keys)
 }
 

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { getOrFetchFundamentals } from '../services/fundamentals'
 import {
   ANALYZE_STOCK_OUTPUT_SCHEMA,
   SCREEN_RESULT_OUTPUT_SCHEMA,
@@ -110,7 +111,11 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
       execute: ({ writer }) => runChatWithResilience({
         writer,
         configs,
-        deps: { ...createToolDeps(supabase, cloudPortfolioEnabled), market: c.env.MARKET },
+        deps: {
+          ...createToolDeps(supabase, cloudPortfolioEnabled),
+          market: c.env.MARKET,
+          fundamentals: (code: string) => getOrFetchFundamentals(supabase, code),
+        },
         userId: auth.userId,
         accessToken: auth.accessToken,
         messages,

@@ -163,6 +163,8 @@ export function valueTraceMeta(snapshot: ValueSnapshot): ValueTraceMeta {
 export function sourceLabel(snapshot: ValueSnapshot): string {
   if (snapshot.source === 'tickflow') return 'TickFlow'
   if (snapshot.source === 'tushare') return 'Tushare'
+  if (snapshot.source === 'sec_edgar') return 'SEC EDGAR'
+  if (snapshot.source === 'eastmoney') return '东方财富 F10'
   return '--'
 }
 

@@ -11,10 +11,10 @@ import { KlineChart } from '@/components/kline-chart'
 import { MultiStockChart, type ComparisonSeries } from '@/components/multi-stock-chart'
 import { UpgradeNotice } from '@/components/upgrade-notice'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
-import { TICKFLOW_PURCHASE, fetchValueSnapshotWithFetch, isSupportedKlineCode } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, isSupportedKlineCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
 import { formatSignedPercent } from '@/lib/format'
-import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, fetchValueSnapshot, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { saveAnalysisHistory } from '@/lib/local-history'
 import { resolveStockQuery } from '@/lib/market-search'
@@ -531,7 +531,7 @@ async function fetchOneBattleStock(target: BattleTarget, keys: { tickflow: strin
   if (!databaseMarket && !keys.tickflow) return null
   const [data, valueSnapshot] = await Promise.all([
     databaseMarket ? fetchDatabaseKline(target.code) : fetchKlineViaTickFlow(target.code, keys.tickflow!),
-    fetchValueSnapshotWithFetch(globalThis.fetch, target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
+    fetchValueSnapshot(target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
   ])
   if (data.length === 0) return null
   return { ...target, data, stats: computeStrengthStats(data), valueSnapshot }

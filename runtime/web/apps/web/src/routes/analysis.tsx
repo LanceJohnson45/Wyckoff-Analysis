@@ -13,9 +13,9 @@ import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchC
 import { usePreferences } from '@/lib/preferences'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { detectWyckoffAnnotations } from '@/lib/wyckoff-detect'
-import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, fetchValueSnapshotWithFetch, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
 import type { AnalysisContextPack, KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
-import { databaseMarket, fetchKlineWithQuality, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchKlineWithQuality, fetchValueSnapshot, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
 import { buildValuePrompt, sourceLabel, valueTraceMeta } from '@wyckoff/shared'
@@ -180,7 +180,7 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
       setStep('kline')
       const [klineData, valueSnapshot] = await Promise.all([
         fetchKlineWithQuality(resolved.code, dataKeys, userId),
-        fetchValueSnapshotWithFetch(globalThis.fetch, resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
+        fetchValueSnapshot(resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
       ])
       if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
       const name = resolved.stock?.name || resolved.code

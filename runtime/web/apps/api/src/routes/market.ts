@@ -3,7 +3,8 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { benchmarks, usReview, usScreen, type DailyMarketReader } from '@wyckoff/shared'
 import type { Env } from '../app'
-import { authMiddleware, type AuthContext } from '../middleware/auth'
+import { authMiddleware, createUserSupabase, type AuthContext } from '../middleware/auth'
+import { getOrFetchFundamentals } from '../services/fundamentals'
 import { marketKey } from '../services/market-reader'
 
 const query = z.object({
@@ -87,4 +88,13 @@ marketRoutes.get('/daily', async (c) => {
   const rows = (await c.env.MARKET([symbol], count))[symbol]
   if (!rows?.length) return c.json({ error: '库内缺少有效日线' }, 404)
   return c.json({ source: 'postgresql', data: rows }, 200, { 'Cache-Control': 'private, no-store' })
+})
+
+marketRoutes.get('/fundamentals', async (c) => {
+  const symbol = String(c.req.query('symbol') || '').trim()
+  if (!symbol || symbol.length > 32) return c.json({ error: '代码参数无效' }, 400)
+  const { accessToken } = c.get('auth')
+  const supabase = createUserSupabase(c.env, accessToken)
+  const snapshot = await getOrFetchFundamentals(supabase, symbol)
+  return c.json(snapshot, 200, privateHeaders)
 })

@@ -13,9 +13,9 @@ import { MarkdownContent } from '@/components/markdown'
 import { UpgradeNotice } from '@/components/upgrade-notice'
 import { PlanetMembershipHint } from '@/components/planet-membership-cta'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
-import { TICKFLOW_PURCHASE, fetchValueSnapshotWithFetch, isSupportedPortfolioCode, isValidBuyDt, normalizeCode, normalizePortfolioCode } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, isSupportedPortfolioCode, isValidBuyDt, normalizeCode, normalizePortfolioCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
-import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, fetchValueSnapshot, getUserDataKeys } from '@/lib/kline'
 import { formatSignedPercent } from '@/lib/format'
 import { usePlanetMembership } from '@/lib/planet-membership-gate'
 import { avg } from '@/lib/math'
@@ -320,7 +320,7 @@ async function fetchAllPositionKlines(positions: Position[], keys: Awaited<Retur
         const code = normalizePortfolioCode(p.code) || normalizeCode(p.code)
         const [kline, valueSnapshot] = await Promise.all([
           databaseMarket ? fetchDatabaseKline(code) : fetchKlineViaTickFlow(code, keys.tickflow!),
-          fetchValueSnapshotWithFetch(globalThis.fetch, code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
+          fetchValueSnapshot(code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
         ])
         if (kline.length > 0) entries.push({ position: positions[i]!, kline, valueSnapshot })
         else errors.push(code)

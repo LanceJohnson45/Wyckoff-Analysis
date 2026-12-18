@@ -20,7 +20,7 @@ export type ValueSnapshotReason = 'unsupported-market' | 'missing-source' | 'not
 
 export interface ValueSnapshot {
   symbol: string
-  source: 'tickflow' | 'tushare' | 'none'
+  source: 'tickflow' | 'tushare' | 'sec_edgar' | 'eastmoney' | 'none'
   metrics: FundamentalMetric | null
   reason?: ValueSnapshotReason
   fetched_at?: string

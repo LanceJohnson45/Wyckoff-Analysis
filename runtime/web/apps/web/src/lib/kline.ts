@@ -1,5 +1,5 @@
-import { TICKFLOW_PURCHASE, buildKlineDataQuality, isCnSymbol, normalizeTickFlowSymbol, normalizeTushareCode } from '@wyckoff/shared'
-import type { KlineDataQuality, KlineRow } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, buildKlineDataQuality, fetchValueSnapshotWithFetch, isCnSymbol, normalizeTickFlowSymbol, normalizeTushareCode } from '@wyckoff/shared'
+import type { KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
 
 import { formatTimestampDate } from './format'
 import { supabase } from './supabase'
@@ -18,6 +18,24 @@ export async function fetchDatabaseKline(symbol: string, count = 320): Promise<K
   if (response.status === 404) throw new Error(`${symbol} 缺少有效日线`)
   if (!response.ok) throw new Error(`行情库查询失败 (${response.status})`)
   return (await response.json()).data
+}
+
+/** 优先走私有 API 懒加载并缓存美股(SEC EDGAR)/A股(东财F10)基本面，非自建库模式回退直连。 */
+export async function fetchValueSnapshot(
+  code: string,
+  keys: { tickflow: string | null; tushare: string | null },
+): Promise<ValueSnapshot> {
+  if (databaseMarket) {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session) {
+      const params = new URLSearchParams({ symbol: code })
+      const resp = await fetch(`/api/market/fundamentals?${params}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (resp.ok) return (await resp.json()) as ValueSnapshot
+    }
+  }
+  return fetchValueSnapshotWithFetch(globalThis.fetch, code, keys)
 }
 
 function normalizeShareVolume(close: number, volume: number, amount: number): number {
