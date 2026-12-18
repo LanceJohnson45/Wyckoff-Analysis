@@ -28,7 +28,7 @@ A 股与美股共用同一条筛选管线，只把市场换成 `cn`：`Environme
 
 A 股不维护静态池文件：标的从行情库当天的 6 位代码里取（约 5,600 只），按当日成交额截断到 3,200 只再进入漏斗。名称来自 `data/market_universes/cn_names.json`（由采集器的 `stock_list_cache.json` 生成），缺失时回退成代码本身。参数走生产 A 股口径：主板/创业板/北交所准入、日均额 4000 万、价格门 2 元、25 亿市值门槛（行情库无市值快照时自动跳过）。
 
-行业映射单独维护：`data/cn_sector_map.json` 由 `.github/workflows/cn_sector_map_sync.yml` 月度刷新（`scripts/cn_sector_map_refresh.py`），数据源是东财 F10 报表 `RPT_F10_BASIC_ORGINFO` 的 `EM2016` 二级行业。不用 `push2` 的 `f100`：机房 IP 连续翻页会被断连；F10 报表支持 `pageSize=5000`，五次请求拉完全市场，完整度校验（行数、行业数、覆盖率）不过就不写文件。快照缺失时 `sector_coverage` 为 0，L3 退化为直通并在日志里提示，不会让漏斗失败。当前全市场 5,606 只覆盖率 100%，按 `top_n_sectors=5` 过滤后 L3 从 1,919 降到 380。
+行业与题材标签单独入库：`.github/workflows/cn_tag_sync.yml` 每天跑一次 `scripts/cn_tag_sync.py`，把东财 F10 报表写进行情库的 `public.instrument_tags` （`tag_type` 分 `industry` / `industry_sw` / `region` / `concept` / `index_fund` / `style` / `other`），和每日行情走同一条 `PG_DSN` 通道，不落仓库文件。`industry` 取 `RPT_F10_BASIC_ORGINFO` 的 `EM2016` 二级（单标签，唯一进策略的一类）；题材来自 `RPT_F10_CORETHEME_BOARDTYPE`，`IS_PRECISE=1` 记为 `concept`，其余按关键词归到指数资金/风格/其它。不用 `push2` 的 `f100`：机房 IP 连续翻页会被断连，F10 报表支持 `pageSize=5000`，28 页拉完全量。抓取进度记在 `public.tag_sync_progress`（按月 + 数据集 + 下一页），被限频或时间预算用完就以 2 退出，第二天自动从断点续跑，抓完之后当月剩余时间每天空转退出。`instrument_tags` 为空时 `sector_coverage` 为 0，L3 退化为直通并在日志提示，不会让漏斗失败。当前 5,606 只 A 股行业覆盖率 100%，按 `top_n_sectors=5` 过滤后 L3 从 1,919 降到 380。
 
 该单元默认 `MarketMax=1800M`、`MARKET_FUNNEL_MAX_SYMBOLS=3200`，单次约一分钟。`GET /api/market/cn-screen` 与 `GET /api/market/review?market=cn` 与美股同构；读盘室的筛选面板和 `/tracking`、`/attribution` 页按市场切换，默认 A 股。
 

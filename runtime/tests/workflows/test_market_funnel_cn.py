@@ -92,15 +92,10 @@ def test_cn_universe_requires_postgres_when_pool_file_is_missing(monkeypatch):
         _market_universe(runtime_config_from_env("cn", None))
 
 
-def test_sector_map_for_cn_merges_the_monthly_snapshot(tmp_path, monkeypatch):
+def test_sector_map_for_cn_merges_the_database_industries(monkeypatch):
     import workflows.market_funnel_job as market_job
 
-    snapshot = tmp_path / "cn_sector_map.json"
-    snapshot.write_text(
-        '{"sectors": {"600519": "白酒Ⅱ", "000001": "银行"}}',
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(market_job, "load_cn_sector_map", lambda: {"600519": "白酒Ⅱ", "000001": "银行"})
+    monkeypatch.setattr(market_job, "load_industry_map", lambda _market: {"600519": "饮料", "000001": "银行"})
 
     ranked = [{"symbol": "600519", "sector": "饮料制造"}, {"symbol": "300750"}]
     merged = market_job._sector_map_for_market(runtime_config_from_env("cn", None), ranked)
@@ -109,31 +104,21 @@ def test_sector_map_for_cn_merges_the_monthly_snapshot(tmp_path, monkeypatch):
     assert merged == {"600519": "饮料制造", "000001": "银行"}
 
 
-def test_sector_map_for_us_ignores_the_cn_snapshot(monkeypatch):
+def test_sector_map_for_us_ignores_cn_industries(monkeypatch):
     import workflows.market_funnel_job as market_job
 
-    def boom():
-        raise AssertionError("美股不应读 A 股行业快照")
+    def boom(_market):
+        raise AssertionError("美股不应读 A 股行业标签")
 
-    monkeypatch.setattr(market_job, "load_cn_sector_map", boom)
+    monkeypatch.setattr(market_job, "load_industry_map", boom)
     ranked = [{"symbol": "AAPL.US", "sector": "Technology"}]
 
     assert market_job._sector_map_for_market(runtime_config_from_env("us", None), ranked) == {"AAPL.US": "Technology"}
 
 
-def test_sector_map_for_cn_degrades_when_snapshot_missing(monkeypatch):
+def test_sector_map_for_cn_degrades_when_tag_table_is_empty(monkeypatch):
     import workflows.market_funnel_job as market_job
 
-    monkeypatch.setattr(market_job, "load_cn_sector_map", lambda: {})
+    monkeypatch.setattr(market_job, "load_industry_map", lambda _market: {})
 
     assert market_job._sector_map_for_market(runtime_config_from_env("cn", None), [{"symbol": "600519"}]) == {}
-
-
-def test_load_cn_sector_map_reads_the_monthly_snapshot(tmp_path, monkeypatch):
-    import tools.market_universe_meta as meta
-
-    snapshot = tmp_path / "cn_sector_map.json"
-    snapshot.write_text('{"sectors": {"600519": "白酒Ⅱ", "000001": " "}}', encoding="utf-8")
-    monkeypatch.setattr(meta, "runtime_resource", lambda _relative: snapshot)
-
-    assert meta.load_cn_sector_map() == {"600519": "白酒Ⅱ"}

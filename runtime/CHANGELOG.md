@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### 改进
-- **A 股行业共振真正生效**：`data/cn_sector_map.json` 由月度 `cn_sector_map_sync` 工作流维护（东财 F10 `EM2016` 二级行业，`pageSize=5000` 五次请求拉完全市场），漏斗按 `top_n_sectors=5` 过滤行业；行情库日线没有行业字段、Tushare 在 PG 模式被 `get_pro()` 关掉，所以行业只能这样单独维护。快照缺失时 L3 退化为直通并提示，不阻断漏斗。
+- **A 股行业与题材标签入库**：新增 `public.instrument_tags` 与 `public.tag_sync_progress`，`cn_tag_sync` 工作流每天用 `PG_DSN` 写东财 F10 的行业/申万行业/地域/概念/指数资金/风格标签；抓取按页记进度，被限频就次日续跑，抓完当月空转退出。漏斗按 `industry` 做 L3 行业共振（`top_n_sectors=5`），标签为空时退化为直通并提示。
 - **个人站接入 A 股收盘漏斗**：新增 `cn` 市场（`WYCKOFF_SCREEN_MARKET=cn` + `wyckoff-cn-funnel.{service,timer}`），从行情库的 6 位代码取池、按成交额截断到 3,200 只，产出 `cn_result.json` / `cn-YYYY-MM-DD.json`；`GET /api/market/cn-screen`、`GET /api/market/review?market=cn` 与美股同构，读盘室筛选面板与 `/tracking`、`/attribution` 按市场切换并默认 A 股。
 - **个人站漏斗工具改读本地报告**：`screen_stocks` 与 `query_recommendations` 新增 `market` 参数（默认 A 股），Node 入口注入 `SCREEN_REPORT` / `PATTERN_REVIEW` 后直接读收盘筛选报告与行情库算出的 T+N 复盘，公共 Worker 仍读推荐表。
 - **星球会员硬切与权限解耦**：Web、Worker、TUI 和数据库统一使用 `planet_members` 语义；会员身份不再代替个人 TickFlow/Tushare 或模型配置，单股分析只在真实行情 Key 就绪后开放；前后端到期日统一按 `Asia/Shanghai` 自然日判断。

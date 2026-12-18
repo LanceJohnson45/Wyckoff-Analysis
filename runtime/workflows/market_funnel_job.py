@@ -28,9 +28,9 @@ from core.wyckoff_engine import (
     layer4_triggers,
 )
 from integrations import market_pg
+from integrations.market_tags import load_industry_map
 from integrations.tickflow_client import TickFlowClient
 from integrations.tickflow_notice import TICKFLOW_UPGRADE_URL
-from tools.market_universe_meta import load_cn_sector_map
 from workflows.hk_risk_gate import apply_hk_risk_gate
 from workflows.market_funnel_data import fetch_market_inputs, load_market_symbols
 from workflows.market_funnel_report import (
@@ -357,9 +357,9 @@ def _sector_map_for_market(runtime: RuntimeConfig, ranked: list[dict[str, Any]])
     from_quotes = _sector_map_from_ranked(ranked)
     if runtime.spec.key != "cn":
         return from_quotes
-    static = load_cn_sector_map()
+    static = load_industry_map("cn")
     if not static:
-        print("[market-funnel] A股行业映射快照缺失，L3 行业共振退化为直通（跑一次 cn_sector_map_sync）")
+        print("[market-funnel] 行业标签库为空，L3 行业共振退化为直通（跑一次 cn_tag_sync）")
         return from_quotes
     # 报价行自带的行业优先：快照是月度的，理论上不与当日冲突，但按当日数据算更稳。
     merged = dict(static)
