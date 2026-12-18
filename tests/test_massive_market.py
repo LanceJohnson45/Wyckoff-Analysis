@@ -6,6 +6,7 @@ import os
 
 import pytest
 import psycopg
+from pydantic import JsonValue
 from sqlalchemy import delete, func, select
 
 from integrations.massive_client import ET, MassiveClient
@@ -13,7 +14,7 @@ from integrations.massive_store import BARS, IMPORTS, METADATA
 from scripts.massive_us_daily import database_engine, parse_bars, store_day, trading_date, verified_days
 
 
-def payload(day: date, symbol: str = "SPY") -> dict:
+def payload(day: date, symbol: str = "SPY") -> dict[str, JsonValue]:
     """生成与上游字段一致的聚合响应。"""
     stamp = int(datetime.combine(day, datetime.min.time(), ET).replace(hour=20).timestamp() * 1000)
     return {
@@ -71,7 +72,7 @@ def test_postgres_commit_restart_and_replay(monkeypatch) -> None:
                 await conn.run_sync(METADATA.drop_all)
                 await conn.run_sync(METADATA.create_all)
             body = payload(day)
-            assert (await store_day(engine, day, body))["status"] == "complete"
+            assert (await store_day(engine, day, body)).status == "complete"
             async with engine.connect() as conn:
                 created = await conn.scalar(select(BARS.c.create_time))
             body["results"][0]["v"] = 25.75

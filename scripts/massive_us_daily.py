@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import sys
+from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__" and not __package__:
@@ -20,17 +21,28 @@ from dotenv import load_dotenv
 
 import httpx
 import psycopg
+from pydantic import BaseModel, JsonValue
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 import structlog
 
-from integrations.massive_client import CN, ET, MassiveClient, MassiveError, MassiveSettings
+from integrations.massive_client import CN, ET, MassiveClient, MassiveError
+from integrations.massive_settings import MassiveSettings
 from integrations.massive_store import BARS, IMPORTS, SPLITS
 from integrations.postgres_base import get_postgres_dsn
 
-LOG = structlog.get_logger()
+logger = structlog.get_logger(__name__)
 BENCHMARKS = ("SPY", "QQQ", "IWM")
+
+
+class DayImportResult(BaseModel):
+    """单交易日原子提交及独立行数核验结果。"""
+
+    date: date
+    status: Literal["complete", "invalid"]
+    rows: int
+    invalid: list[dict[str, str]]
 
 
 def completed_day() -> date:
@@ -119,13 +131,13 @@ def save_payload(path: Path, payload: dict) -> None:
     temp.replace(path)
 
 
-def read_payload(path: Path) -> dict:
+def read_payload(path: Path) -> dict[str, JsonValue]:
     """从本次回补缓存读取成功响应。"""
     with gzip.open(path, "rt", encoding="utf-8") as stream:
         return json.load(stream)
 
 
-async def store_day(engine: AsyncEngine, target: date, body: dict) -> dict:
+async def store_day(engine: AsyncEngine, target: date, body: dict[str, JsonValue]) -> DayImportResult:
     """单交易日原子提交行情和检查点，再用独立事务复核行数。"""
     rows, invalid = parse_bars(body, target)
     if not rows or "SPY" not in {r["symbol"] for r in rows}:
@@ -153,7 +165,7 @@ async def store_day(engine: AsyncEngine, target: date, body: dict) -> dict:
         actual = await conn.scalar(select(func.count()).select_from(BARS).where(BARS.c.date == target))
     if actual != len(rows):
         raise MassiveError(f"{target}_row_count_mismatch")
-    return {"date": str(target), "status": status, "rows": actual, "invalid": invalid}
+    return DayImportResult(date=target, status=status, rows=actual, invalid=invalid)
 
 
 async def target_dates(api: MassiveClient, target: date, count: int, *, recent_only: bool = False) -> list[date]:
@@ -226,7 +238,10 @@ async def refresh_splits(engine: AsyncEngine, api: MassiveClient, start: date, t
             for raw in history["results"]:
                 day = trading_date(int(raw["t"]), grouped=False)
                 if not start <= day <= target:
-                    raise MassiveError("split_history_outside_window")
+                    raise MassiveError(f"split_history_outside_window:{symbol}:{day}")
+                # 单股接口可混入转入 OTC 后或其他非入库日期，只刷新原有日线。
+                if day not in existing_dates:
+                    continue
                 # 转换为同日 grouped 时间戳仅用于复用校验，存储仍保留原始时间戳。
                 checked = dict(raw, T=symbol, t=int(datetime.combine(day, time(20), ET).timestamp() * 1000))
                 rows, rejected = parse_bars({"results": [checked]}, day)
@@ -234,11 +249,13 @@ async def refresh_splits(engine: AsyncEngine, api: MassiveClient, start: date, t
                     rows[0]["timestamp_ms"] = int(raw["t"])
                     rows[0]["create_time"] = existing_times.get(day, rows[0]["create_time"])
                 all_rows.extend(rows)
-                invalid.extend(rejected)
+                invalid.extend(dict(item, date=str(day)) for item in rejected)
             if not all_rows or invalid:
-                raise MassiveError("invalid_split_history")
+                details = ",".join(f"{item['date']}:{item['reason']}" for item in invalid[:3])
+                raise MassiveError(f"invalid_split_history:{symbol}:{details or 'no_rows'}")
             if not existing_dates.issubset({row["date"] for row in all_rows}):
-                raise MassiveError("incomplete_split_history")
+                missing = sorted(existing_dates - {row["date"] for row in all_rows})
+                raise MassiveError(f"incomplete_split_history:{symbol}:{','.join(map(str, missing[:3]))}")
             async with engine.begin() as conn:
                 await conn.execute(delete(BARS).where(BARS.c.symbol == symbol, BARS.c.date.between(start, target)))
                 await conn.execute(insert(BARS), all_rows)
@@ -250,19 +267,20 @@ async def refresh_splits(engine: AsyncEngine, api: MassiveClient, start: date, t
                 counts = select(BARS.c.date, func.count().label("n")).where(BARS.c.date.between(start, target)).group_by(BARS.c.date).subquery()
                 await conn.execute(IMPORTS.update().where(IMPORTS.c.date == counts.c.date).values(row_count=counts.c.n, update_time=datetime.now(CN)))
             repaired += 1
-            LOG.info("massive_split_history_refreshed", symbol=symbol, execution_date=str(execution), rows=len(all_rows))
+            logger.info("massive_split_history_refreshed", symbol=symbol, execution_date=str(execution), rows=len(all_rows))
     return repaired
 
 
 async def import_market(args: argparse.Namespace) -> int:
     """逐日全市场下载并提交，不触碰旧表的任何数据。"""
-    key = MassiveSettings().massive_api_key.get_secret_value().strip()
+    settings = MassiveSettings()
+    key = settings.massive_api_key.get_secret_value().strip()
     if not key:
         raise MassiveError("missing_MASSIVE_API_KEY")
     engine = database_engine()
     try:
         async with httpx.AsyncClient(
-            base_url="https://api.massive.com", headers={"Authorization": f"Bearer {key}"}, timeout=45, follow_redirects=False
+            base_url=settings.massive_base_url, headers={"Authorization": f"Bearer {key}"}, timeout=45, follow_redirects=False
         ) as http:
             api = MassiveClient(http, engine, key)
             # 冻结日历后断点续传不重新查询，避免跨日漂移。
@@ -288,7 +306,7 @@ async def import_market(args: argparse.Namespace) -> int:
                 plan = {"target_date": str(args.end_date), "sessions": args.sessions, "dates": list(map(str, dates))}
                 args.cache_dir.mkdir(parents=True, exist_ok=True)
                 await asyncio.to_thread(plan_path.write_text, json.dumps(plan, indent=2))
-            LOG.info("massive_import_plan", sessions=len(dates), first=str(dates[0]), last=str(dates[-1]))
+            logger.info("massive_import_plan", sessions=len(dates), first=str(dates[0]), last=str(dates[-1]))
             complete = await verified_days(engine)
             completed, failed = [], []
             from scripts.market_disk_guard import DiskGuard
@@ -307,9 +325,9 @@ async def import_market(args: argparse.Namespace) -> int:
                     body = await api.get(f"/v2/aggs/grouped/locale/us/market/stocks/{day}", {"adjusted": "true", "include_otc": "false"})
                     await asyncio.to_thread(save_payload, path, body)
                 result = await store_day(engine, day, body)
-                LOG.info("massive_day_committed", progress=f"{index}/{len(dates)}", **result)
-                if result["status"] != "complete":
-                    failed.append(result)
+                logger.info("massive_day_committed", progress=f"{index}/{len(dates)}", **result.model_dump(mode="json"))
+                if result.status != "complete":
+                    failed.append(result.model_dump(mode="json"))
                 else:
                     completed.append(str(day))
             split_repairs = 0
@@ -370,7 +388,7 @@ async def import_market(args: argparse.Namespace) -> int:
             await asyncio.to_thread(
                 (args.cache_dir / f"prewarm_us_{dates[-1]}_summary.json").write_text, json.dumps(notice, ensure_ascii=False, indent=2)
             )
-            LOG.info("massive_import_finished", **report)
+            logger.info("massive_import_finished", **report)
             return 0 if report["success"] else 2
     finally:
         await engine.dispose()
@@ -391,7 +409,7 @@ def main() -> int:
     try:
         return asyncio.run(import_market(args))
     except MassiveError as exc:
-        LOG.error("massive_import_failed", reason=str(exc))
+        logger.error("massive_import_failed", reason=str(exc))
         return 2
 
 
