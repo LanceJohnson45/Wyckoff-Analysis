@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { env } from 'node:process'
 import { app, type Env } from './index'
 import { createMarketReader } from './services/market-reader'
+import { marketRoutes } from './routes/market'
+
+app.route('/api/market', marketRoutes)
 
 const dsn = env.CREDENTIALS_DIRECTORY
   ? readFileSync(`${env.CREDENTIALS_DIRECTORY}/wyckoff-market.dsn`, 'utf8').trim()
@@ -40,7 +43,7 @@ serve({
       }
     }
     if (!request.headers.get('Authorization')?.startsWith('Bearer ')) return new Response(null, { status: 401 })
-    if (!bindings.OWNER_USER_ID || !bindings.SUPABASE_URL || !bindings.SUPABASE_ANON_KEY || !bindings.CHAT_TOOL_APPROVAL_SECRET) {
+    if (!bindings.OWNER_USER_ID || !bindings.SUPABASE_URL || !bindings.SUPABASE_ANON_KEY || (bindings.CHAT_TOOL_APPROVAL_SECRET?.trim().length ?? 0) < 32) {
       return new Response(null, { status: 503 })
     }
     return app.fetch(request, bindings)

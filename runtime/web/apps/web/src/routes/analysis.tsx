@@ -15,7 +15,7 @@ import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { detectWyckoffAnnotations } from '@/lib/wyckoff-detect'
 import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, fetchValueSnapshotWithFetch, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
 import type { AnalysisContextPack, KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
-import { fetchKlineWithQuality, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchKlineWithQuality, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
 import { buildValuePrompt, sourceLabel, valueTraceMeta } from '@wyckoff/shared'
@@ -123,7 +123,7 @@ function usePrerequisites(userId: string | undefined): Prerequisites {
     void Promise.all([loadLLMConfig(userId), getUserDataKeys(userId)])
       .then(([config, dataKeys]) => {
         setHasModelConfig(Boolean(config?.api_key && config.model))
-        setHasDataKeys(Boolean(dataKeys.tickflow || dataKeys.tushare))
+        setHasDataKeys(databaseMarket || Boolean(dataKeys.tickflow || dataKeys.tushare))
       })
       .finally(() => setCheckingConfig(false))
   }, [userId])

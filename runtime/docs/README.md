@@ -6,7 +6,7 @@
 
 业务 API 需要 `OWNER_USER_ID`、`SUPABASE_URL`、`SUPABASE_ANON_KEY` 和至少 32 字符的 `CHAT_TOOL_APPROVAL_SECRET`，缺配置时拒绝业务请求。身份和业务库须提供兼容的用户验证与数据接口，在服务端禁用注册并限制本人访问。可选的计算服务通过 `AGENT_SERVICE_URL` 和 `AGENT_SERVICE_TOKEN` 配置。Node 入口不启动上游定时任务，未适配的队列、远程控制及会员数据服务须单独验证后再开放。
 
-前端使用 `VITE_MARKET_SOURCE=postgresql`、`VITE_ALLOW_REGISTRATION=false`、自有 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY` 构建，默认不加载 Clarity。Agent 对话的日线查询、观察篮及持仓估值从服务器查库，来源标为 `postgresql`。港美股持仓需配置 `PORTFOLIO_HKD_CNY_RATE` 或 `PORTFOLIO_USD_CNY_RATE`，缺汇率或价格时保留原估值。此入口未提供通用供应商代理。上游独立导出和盘中工具仍需单独适配。
+前端使用 `VITE_MARKET_SOURCE=postgresql`、`VITE_ALLOW_REGISTRATION=false`、自有 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY` 构建，默认不加载 Clarity。Agent 对话的日线查询、观察篮及持仓估值从服务器查库，来源标为 `postgresql`。港美股持仓需配置 `PORTFOLIO_HKD_CNY_RATE` 或 `PORTFOLIO_USD_CNY_RATE`，缺汇率或价格时保留原估值。图表、单股和持仓分析、股票对比及导出经 `GET /api/market/daily` 查询前复权日线，需本人有效会话，每次单个标的、最多 730 条，缺数返回 404。导出仅支持前复权。此入口未提供通用供应商代理或盘中行情。
 
 ## wxjer 运行方式
 

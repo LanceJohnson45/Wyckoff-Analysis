@@ -4,7 +4,7 @@
 
 `wxjer` 部署版从 `runtime/` 启动。Python 日线、指数和港美股漏斗默认读取 PostgreSQL。服务端注入 `WYCKOFF_MARKET_DSN`，使用仅能查询 `public.stock_hist_cache` 的账号。配置、覆盖及与上游的差异见 [运行说明](docs/README.md)。以下上游文档中的即时取数说明仅适用于上游模式。
 
-> 个人版 Node 入口默认仅监听回环地址。Web 构建使用 `VITE_MARKET_SOURCE=postgresql`，关闭公开注册与默认遥测。身份验证、行情库和计算服务分别配置，详见[个人站点部署说明](docs/README.md)。
+> 个人版 Node 入口默认仅监听回环地址。Web 构建使用 `VITE_MARKET_SOURCE=postgresql`，图表和导出读取库内前复权日线，关闭公开注册与默认遥测。身份验证、行情库和计算服务分别配置，详见[个人站点部署说明](docs/README.md)。
 
 **A 股 / 港股 / 美股威科夫量价分析智能体 — 你说人话，他读盘面。**
 

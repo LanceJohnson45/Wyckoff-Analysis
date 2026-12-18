@@ -20,6 +20,8 @@ import {
   type ExportRow,
 } from '@/lib/export-data'
 
+import { databaseMarket, fetchDatabaseKline } from '@/lib/kline'
+
 type ExportMode = 'single' | 'batch'
 type PreviewMode = 'enhanced' | 'raw'
 type Translate = ReturnType<typeof usePreferences>['t']
@@ -95,8 +97,8 @@ function useExportState(userId: string | undefined) {
   const previewRows = useMemo(() => selectColumns(activeRows.slice(0, 10), columnsFromSet(columnSet, columns)), [activeRows, columnSet, columns])
 
   async function handleExport() {
-    const apiKey = userId ? await getTickFlowKey(userId) : null
-    if (!apiKey) {
+    const apiKey = !databaseMarket && userId ? await getTickFlowKey(userId) : null
+    if (!databaseMarket && !apiKey) {
       setError(t('export.configureTickflow'))
       return
     }
@@ -111,7 +113,7 @@ function useExportState(userId: string | undefined) {
     }
     resetExportOutput(setError, setDatasets, setBatchResults, setActiveIndex, setSelectedColumns, setColumnFilter)
     setLoading(true)
-    const result = await collectExportDatasets(apiKey, validation.symbols, { days, endOffset, adjust })
+    const result = await collectExportDatasets(apiKey ?? '', validation.symbols, { days, endOffset, adjust })
     setDatasets(result.datasets)
     setBatchResults(result.batchResults)
     setError(result.datasets.length ? '' : t('export.failed'))
@@ -294,8 +296,8 @@ function AdjustSelect({ value, onChange }: { value: ExportAdjust; onChange: (val
       <label className="mb-1.5 block text-sm font-medium">{t('export.adjust')}</label>
       <select value={value} onChange={(e) => onChange(e.target.value as ExportAdjust)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
         <option value="qfq">{t('export.qfq')}</option>
-        <option value="hfq">{t('export.hfq')}</option>
-        <option value="">{t('export.noneAdjust')}</option>
+        {!databaseMarket && <option value="hfq">{t('export.hfq')}</option>}
+        {!databaseMarket && <option value="">{t('export.noneAdjust')}</option>}
       </select>
     </div>
   )
@@ -393,13 +395,21 @@ function ColumnPicker(props: {
 
 async function fetchDataset(apiKey: string, symbol: string, days: number, endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
   const params = buildKlineParams(symbol, days, endOffset, adjust)
+  const rawRows = databaseMarket
+    ? (await fetchDatabaseKline(symbol, days + endOffset))
+      .filter(row => Date.parse(row.date) <= Number(params.get('end_time')))
+      .slice(-days).map(row => ({ ...row }))
+    : await fetchVendorRows(apiKey, params)
+  if (!rawRows.length) throw new Error('no data')
+  return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
+}
+
+async function fetchVendorRows(apiKey: string, params: URLSearchParams) {
   const resp = await fetch(`/api/llm-proxy/v1/klines?${params}`, {
     headers: { 'x-api-key': apiKey, 'X-Target-URL': 'https://api.tickflow.org' },
   })
   if (!resp.ok) throw new Error(`TickFlow ${resp.status}: ${(await resp.text()).slice(0, 180)}`)
-  const rawRows = parseTickFlowToRows(await resp.json())
-  if (!rawRows.length) throw new Error('no data')
-  return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
+  return parseTickFlowToRows(await resp.json())
 }
 
 function downloadCsv(rows: ExportRow[], fileName: string) {

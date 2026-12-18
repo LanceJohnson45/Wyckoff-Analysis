@@ -45,7 +45,7 @@ export function SettingsPage() {
     tickflowKey: form.tickflowKey,
   })
   const canSaveActiveTab =
-    activeTab === 'sources'
+    (activeTab === 'sources' && !databaseMarket)
     || activeTab === 'model'
     || activeTab === 'notifications'
     || (activeTab === 'capability' && form.hasUnsavedDraft)

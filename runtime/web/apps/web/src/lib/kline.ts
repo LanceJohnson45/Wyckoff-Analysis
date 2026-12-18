@@ -6,6 +6,20 @@ import { supabase } from './supabase'
 
 type Fetcher = typeof globalThis.fetch
 
+export const databaseMarket = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
+
+export async function fetchDatabaseKline(symbol: string, count = 320): Promise<KlineRow[]> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) throw new Error('请先登录')
+  const params = new URLSearchParams({ symbol, count: String(count) })
+  const response = await fetch(`/api/market/daily?${params}`, {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  })
+  if (response.status === 404) throw new Error(`${symbol} 缺少有效前复权日线`)
+  if (!response.ok) throw new Error(`行情库查询失败 (${response.status})`)
+  return (await response.json()).data
+}
+
 function parseRowArray(rows: unknown[]): KlineRow[] {
   return (rows as Record<string, unknown>[])
     .map((r) => ({
@@ -154,6 +168,7 @@ export async function fetchKlineViaTickFlow(code: string, apiKey: string): Promi
 
 
 export async function getUserDataKeys(userId: string): Promise<{ tickflow: string | null; tushare: string | null }> {
+  if (databaseMarket) return { tickflow: null, tushare: null }
   const { data } = await supabase
     .from('user_settings')
     .select('tickflow_api_key, tushare_token')
@@ -170,6 +185,10 @@ export async function fetchKlineWithQuality(
   keys: { tickflow: string | null; tushare: string | null },
   _userId: string,
 ): Promise<{ data: KlineRow[]; quality: KlineDataQuality }> {
+  if (databaseMarket) {
+    const data = await fetchDatabaseKline(code)
+    return { data, quality: buildKlineDataQuality('postgresql', 320, data) }
+  }
   const end = new Date(); end.setDate(end.getDate() - 1)
   const start = new Date(); start.setDate(start.getDate() - 500)
   const fmtCompact = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '')

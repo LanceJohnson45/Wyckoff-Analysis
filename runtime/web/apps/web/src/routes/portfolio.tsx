@@ -14,7 +14,7 @@ import { PlanetMembershipHint } from '@/components/planet-membership-cta'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { TICKFLOW_PURCHASE, fetchValueSnapshotWithFetch, isSupportedPortfolioCode, isValidBuyDt, normalizeCode, normalizePortfolioCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
-import { fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
 import { formatSignedPercent } from '@/lib/format'
 import { usePlanetMembership } from '@/lib/planet-membership-gate'
 import { avg } from '@/lib/math'
@@ -306,7 +306,7 @@ function finishDiagnosisRun(
 type PositionEntry = { position: Position; kline: KlineRow[]; valueSnapshot: ValueSnapshot }
 
 async function fetchAllPositionKlines(positions: Position[], keys: Awaited<ReturnType<typeof getUserDataKeys>>, onProgress: (n: number) => void): Promise<PositionEntry[]> {
-  if (!keys.tickflow) throw new Error(`触发数据源并发请求限制，请升级数据源：${TICKFLOW_PURCHASE}`)
+  if (!databaseMarket && !keys.tickflow) throw new Error(`触发数据源并发请求限制，请升级数据源：${TICKFLOW_PURCHASE}`)
   let fetched = 0
   const entries: PositionEntry[] = []
   const errors: string[] = []
@@ -315,7 +315,7 @@ async function fetchAllPositionKlines(positions: Position[], keys: Awaited<Retur
       try {
         const code = normalizePortfolioCode(p.code) || normalizeCode(p.code)
         const [kline, valueSnapshot] = await Promise.all([
-          fetchKlineViaTickFlow(code, keys.tickflow!),
+          databaseMarket ? fetchDatabaseKline(code) : fetchKlineViaTickFlow(code, keys.tickflow!),
           fetchValueSnapshotWithFetch(globalThis.fetch, code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
         ])
         if (kline.length > 0) entries.push({ position: positions[i]!, kline, valueSnapshot })

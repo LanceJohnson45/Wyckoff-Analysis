@@ -13,7 +13,7 @@ import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { TICKFLOW_PURCHASE, fetchValueSnapshotWithFetch, isSupportedKlineCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
 import { formatSignedPercent } from '@/lib/format'
-import { fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { saveAnalysisHistory } from '@/lib/local-history'
 import { resolveStockQuery } from '@/lib/market-search'
@@ -119,10 +119,10 @@ function useBattleRunner() {
       const [configs, keys, targets] = await Promise.all([loadLLMConfigCandidates(user.id), getUserDataKeys(user.id), resolveTargets(input)])
       if (configs.length === 0) throw new Error(t('battle.missingModel'))
       setModel(configs[0]?.model || 'unknown')
-      if (!keys.tickflow) throw new Error(upgradeMessage())
+      if (!databaseMarket && !keys.tickflow) throw new Error(upgradeMessage())
       const [fetched, bench] = await Promise.all([
         fetchBattleStocks(targets, keys),
-        fetchKlineViaTickFlow('399300', keys.tickflow).catch(() => [] as KlineRow[]),
+        (databaseMarket ? fetchDatabaseKline('000300.SH') : fetchKlineViaTickFlow('399300', keys.tickflow!)).catch(() => [] as KlineRow[]),
       ])
       if (abort.signal.aborted) return
       setStocks(fetched)
@@ -524,9 +524,9 @@ async function fetchBattleStocks(targets: BattleTarget[], keys: { tickflow: stri
 }
 
 async function fetchOneBattleStock(target: BattleTarget, keys: { tickflow: string | null; tushare: string | null }): Promise<BattleStock | null> {
-  if (!keys.tickflow) return null
+  if (!databaseMarket && !keys.tickflow) return null
   const [data, valueSnapshot] = await Promise.all([
-    fetchKlineViaTickFlow(target.code, keys.tickflow),
+    databaseMarket ? fetchDatabaseKline(target.code) : fetchKlineViaTickFlow(target.code, keys.tickflow!),
     fetchValueSnapshotWithFetch(globalThis.fetch, target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
   ])
   if (data.length === 0) return null
