@@ -44,6 +44,7 @@ function reportSessionId(config: LLMConfig, userId?: string): string {
   return id
 }
 
+const DEFAULT_REPORT_MAX_OUTPUT_TOKENS = 16384
 const DEEPSEEK_MAX_SEGMENTS = 3
 const DEEPSEEK_CONTINUATION_PROMPT = '继续完成上一段回答，不要重复已经给出的内容。'
 
@@ -54,15 +55,15 @@ export async function streamLLMResponse(
 ): Promise<string> {
   const protocol = config.protocol ?? 'openai'
   const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
-  const maxSegments = officialDeepSeek && protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
-  const initialMaxTokens = Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+  const maxSegments = protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
+  const initialMaxTokens = officialDeepSeek
+    ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+    : opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS
   let requestMessages = [...messages]
   let result = ''
 
   for (let index = 0; index < maxSegments; index += 1) {
-    const maxTokens = officialDeepSeek
-      ? Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
-      : opts.maxTokens
+    const maxTokens = Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
     const request = buildStreamRequest(config, requestMessages, { ...opts, maxTokens }, protocol)
     if (config.scene) {
       const { supabase } = await import('./supabase')
@@ -78,9 +79,9 @@ export async function streamLLMResponse(
       if (officialDeepSeek && !result.trim()) throw new Error('模型未返回正文')
       return result
     }
-    if (!officialDeepSeek) return result
     if (index + 1 >= maxSegments) {
-      throw new Error(`模型连续 ${maxSegments} 段达到输出上限，未能生成完整正文`)
+      if (officialDeepSeek) throw new Error(`模型连续 ${maxSegments} 段达到输出上限，未能生成完整正文`)
+      return result
     }
     requestMessages = segment.text
       ? appendTextContinuation(requestMessages, segment.text)
@@ -202,7 +203,7 @@ function buildStreamRequest(
   const reasoningLevel = config.reasoning_level || resolved.reasoningLevel || 'low'
   const maxTokens = officialDeepSeek
     ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
-    : opts.maxTokens ?? 4096
+    : opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS
   return {
     url: '/api/llm-proxy/chat/completions',
     headers: {
@@ -241,7 +242,7 @@ function buildAnthropicRequest(
       messages: chatMessages,
       ...(system ? { system } : {}),
       temperature: opts.temperature ?? 0.5,
-      max_tokens: opts.maxTokens ?? 4096,
+      max_tokens: opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS,
       stream: true,
     }),
   }

@@ -140,18 +140,26 @@ describe('streamLLMResponse', () => {
     expect(secondBody.messages.at(-1)).toEqual(expect.objectContaining({ role: 'user' }))
   })
 
-  it('returns partial text on length for non-DeepSeek-compatible models', async () => {
+  it('continues on length for OpenAI-compatible models with higher token budget', async () => {
     const config: LLMConfig = {
-      api_key: 'openai-key', model: 'gpt-test', base_url: 'https://api.openai.com/v1', protocol: 'openai',
+      api_key: 'openai-key', model: 'gemini-4-neon', base_url: 'https://api.openai.com/v1', protocol: 'openai',
     }
-    const fetchMock = vi.fn().mockResolvedValue(sseResponse([
-      'data: {"choices":[{"delta":{"content":"已有正文"}}]}',
-      'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
-    ]))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"content":"已有正文"}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+      ]))
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"content":"，后续补全"},"finish_reason":"stop"}]}',
+      ]))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(streamLLMResponse(config, [{ role: 'user', content: '分析' }])).resolves.toBe('已有正文')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await expect(streamLLMResponse(config, [{ role: 'user', content: '分析' }])).resolves.toBe('已有正文，后续补全')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))
+    expect(firstBody.max_tokens).toBe(16384)
+    expect(secondBody.max_tokens).toBe(32768)
   })
 
   it.each(['https://generativelanguage.googleapis.com/v1beta/openai', 'https://opencode.ai/inference/go/openai/v1'])(
@@ -178,7 +186,7 @@ describe('streamLLMResponse', () => {
       base_url: 'https://ark.cn-beijing.volces.com/api/v3', protocol: 'openai',
     }
     const fetchMock = vi.fn().mockResolvedValue(sseResponse([
-      'data: {"choices":[{"delta":{"content":"代理正文"},"finish_reason":"length"}]}',
+      'data: {"choices":[{"delta":{"content":"代理正文"},"finish_reason":"stop"}]}',
     ]))
     vi.stubGlobal('fetch', fetchMock)
 
