@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 import psycopg
@@ -48,22 +50,37 @@ class DailySnapshot:
         return self.get_klines_batch([symbol], index=True, **kwargs).get(symbol)
 
 
+def _us_revision(conn: psycopg.Connection, end: date) -> str:
+    latest, changed = conn.execute(
+        "SELECT max(date), max(update_time) FROM public.us_daily_bars WHERE date <= %s", (end,)
+    ).fetchone()
+    if latest is None or changed is None:
+        raise RuntimeError("美股行情缺少日期或修订时间")
+    return f"{latest}/{changed.isoformat()}"
+
+
+def us_screen_due(report: Path) -> bool:
+    try:
+        previous = json.loads(report.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return True
+    with market_pg.snapshot() as conn:
+        return previous.get("fetch_stats", {}).get("us_revision") != _us_revision(conn, resolve_end_calendar_day())
+
+
 def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
     end = resolve_end_calendar_day()
     keys = [market_pg.cache_key(s) for s in symbols]
     with market_pg.snapshot() as conn:
         # Use the newest stock session, never quietly shift a whole pool back to a stale benchmark.
-        as_of = conn.execute(
-            """SELECT max(t.date) FROM unnest(%s::text[]) AS u(symbol)
-               CROSS JOIN LATERAL (SELECT date FROM public.stock_hist_cache
-                   WHERE symbol=u.symbol AND adjust='qfq' AND date<=%s ORDER BY date DESC LIMIT 1) t""",
-            (keys, end),
-        ).fetchone()[0]
+        as_of = market_pg.latest_date(conn, keys, end)
         if as_of is None:
             raise RuntimeError(f"行情库缺少截至 {end} 的股票池日线，共 {len(keys)} 只")
         client = DailySnapshot(conn, runtime.spec.key, as_of)
         batch = replace(runtime, quote_batch_sleep=0, kline_batch_sleep=0)
         quotes, ranked, bench, symbol, bars, stats = fetch_market_inputs(client, symbols, batch)
+        if runtime.spec.key == "us":
+            stats["us_revision"] = _us_revision(conn, end)
     if bench is None or not bars:
         raise RuntimeError(
             f"{as_of} 行情不足，报价 {len(quotes)}/{len(keys)}，有效日线 {len(bars)}，基准 {symbol or '缺失'}"
@@ -72,3 +89,26 @@ def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
         source="postgresql", as_of=str(as_of), missing_quotes=len(keys) - len(quotes), estimated_amount=client.estimated
     )
     return quotes, ranked, bench, symbol, bars, stats
+
+
+def refresh_us_screen(directory: Path) -> None:
+    from workflows.market_funnel_job import run_market_funnel
+
+    report = directory / "us_result.json"
+    if not us_screen_due(report):
+        print("[market-funnel] US data unchanged, keeping previous report")
+        return
+    output = directory / "next.json"
+    result = run_market_funnel("us", output=str(output))
+    if not result.get("ok"):
+        raise RuntimeError("美股筛选失败，保留原报告")
+    output.with_suffix(".md").replace(directory / "us_report.md")
+    output.replace(report)
+
+
+if __name__ == "__main__":
+    import os
+
+    credentials = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "wyckoff-market.dsn"
+    os.environ["WYCKOFF_MARKET_DSN"] = credentials.read_text(encoding="utf-8").strip()
+    refresh_us_screen(Path(os.environ["STATE_DIRECTORY"]))

@@ -12,9 +12,7 @@ StateDirectoryMode=0750
 LoadCredentialEncrypted=wyckoff-market.dsn
 Environment=MARKET_FUNNEL_WRITE_DB=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
 UnsetEnvironment=FEISHU_WEBHOOK_URL TICKFLOW_API_KEY TUSHARE_TOKEN
-ExecStart=/bin/bash -ec 'export WYCKOFF_MARKET_DSN="$$(<"$$CREDENTIALS_DIRECTORY/wyckoff-market.dsn")"; exec ../.venv/bin/python -u scripts/market_funnel_job.py --market us --output "$$STATE_DIRECTORY/next.json"'
-ExecStartPost=/usr/bin/mv /var/lib/wyckoff-screen/next.md /var/lib/wyckoff-screen/us_report.md
-ExecStartPost=/usr/bin/mv /var/lib/wyckoff-screen/next.json /var/lib/wyckoff-screen/us_result.json
+ExecStart=/opt/wyckoff-funnel/.venv/bin/python -u -m workflows.market_funnel_pg
 TimeoutStartSec=20min
 MemoryMax=1100M
 CPUQuota=150%

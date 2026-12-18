@@ -1558,7 +1558,7 @@ export async function execAnalyzeStock(
   ])
   const { rows: kline, quality } = klineResult
   if (kline.length === 0) {
-    if (deps.market) return buildAnalyzeError(code, name, `行情库缺少 ${code} 的有效前复权日线。`)
+    if (deps.market) return buildAnalyzeError(code, name, `行情库缺少 ${code} 的有效日线。`)
     return buildAnalyzeError(code, name, `无法获取 ${code} ${name || ''} 的K线数据。美股/港股请使用 TickFlow 标准代码（如 AAPL.US / 00700.HK）。推荐购买 TickFlow 获取实时行情：https://tickflow.org/auth/register?ref=5N4NKTCPL4`)
   }
 

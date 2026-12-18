@@ -24,14 +24,27 @@ export function createMarketReader(dsn: string): DailyMarketReader {
     if (!requested.length) return {}
     if (requested.length > 100 || !Number.isInteger(count) || count < 1 || count > 1000) throw new Error('日线范围无效')
     const keys = requested.map(s => marketKey(s, index))
-    const rows = await sql<(KlineRow & { symbol: string })[]>`
+    const us = keys.filter(k => k.startsWith('US:') || k.startsWith('INDEX:US:'))
+    const other = keys.filter(k => !us.includes(k))
+    const rows = (await Promise.all([
+      us.length ? sql<(KlineRow & { symbol: string })[]>`
       SELECT u.symbol, to_char(b.date, 'YYYY-MM-DD') AS date, b.open, b.high, b.low, b.close, b.volume
-      FROM unnest(string_to_array(${[...new Set(keys)].join(',')}::text, ',')) AS u(symbol)
+      FROM unnest(string_to_array(${[...new Set(us)].join(',')}::text, ',')) AS u(symbol)
+      CROSS JOIN LATERAL (
+        SELECT date, open, high, low, close, volume FROM public.us_daily_bars
+        WHERE symbol = replace(regexp_replace(u.symbol, '^(INDEX:)?US:', ''), '-', '.')
+          AND date <= current_date
+        ORDER BY date DESC LIMIT ${count}
+      ) b ORDER BY u.symbol, b.date` : [],
+      other.length ? sql<(KlineRow & { symbol: string })[]>`
+      SELECT u.symbol, to_char(b.date, 'YYYY-MM-DD') AS date, b.open, b.high, b.low, b.close, b.volume
+      FROM unnest(string_to_array(${[...new Set(other)].join(',')}::text, ',')) AS u(symbol)
       CROSS JOIN LATERAL (
         SELECT date, open, high, low, close, volume FROM public.stock_hist_cache
         WHERE symbol = u.symbol AND adjust = 'qfq' AND date <= current_date
         ORDER BY date DESC LIMIT ${count}
-      ) b ORDER BY u.symbol, b.date`
+      ) b ORDER BY u.symbol, b.date` : [],
+    ])).flat()
     const grouped = new Map<string, KlineRow[]>()
     for (const { symbol, ...bar } of rows) {
       const history = grouped.get(symbol) ?? []

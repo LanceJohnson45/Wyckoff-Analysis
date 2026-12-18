@@ -541,7 +541,7 @@ function buildKlinePayload(data: KlineRow[], quality: KlineDataQuality, contextP
   const ma50 = data.length >= 50 ? avg(data.slice(-50).map((d) => d.close)) : 0
 
   const summary = [
-    `日线数据摘要（前复权，共${data.length}根，按日期升序；来源=${quality.source}；最新交易日=${quality.latestTradingDate || '未知'}）：`,
+    `日线数据摘要（${quality.source === 'postgresql' ? '美股拆股复权，A 股前复权' : '前复权'}，共${data.length}根，按日期升序；来源=${quality.source}；最新交易日=${quality.latestTradingDate || '未知'}）：`,
     `最新收盘：${last.close.toFixed(2)}`,
     `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)}${ma50 ? ` MA50=${ma50.toFixed(2)}` : ''}`,
     `近20日最高：${Math.max(...prev20.map((d) => d.high)).toFixed(2)}`,

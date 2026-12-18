@@ -33,6 +33,6 @@ marketRoutes.get('/daily', async (c) => {
   }
   if (!c.env.MARKET) return c.json({ error: '行情库未配置' }, 503)
   const rows = (await c.env.MARKET([symbol], count))[symbol]
-  if (!rows?.length) return c.json({ error: '库内缺少有效前复权日线' }, 404)
+  if (!rows?.length) return c.json({ error: '库内缺少有效日线' }, 404)
   return c.json({ source: 'postgresql', data: rows }, 200, { 'Cache-Control': 'private, no-store' })
 })

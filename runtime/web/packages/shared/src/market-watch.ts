@@ -140,7 +140,7 @@ export function formatMarketWatchContext(snapshot: MarketWatchSnapshot, selected
     })
   if (rows.length === 0) return ''
   if (snapshot.source === 'postgresql') {
-    return ['## 观察篮收盘行情', '来源为 PostgreSQL 前复权日线，按各行交易日期引用，不能当作实时成交价。', ...rows].join('\n')
+    return ['## 观察篮收盘行情', '来源为 PostgreSQL 日线，美股按拆股复权，按各行交易日期引用，不能当作实时成交价。', ...rows].join('\n')
   }
 
   return [

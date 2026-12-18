@@ -15,7 +15,7 @@ export async function fetchDatabaseKline(symbol: string, count = 320): Promise<K
   const response = await fetch(`/api/market/daily?${params}`, {
     headers: { Authorization: `Bearer ${session.access_token}` },
   })
-  if (response.status === 404) throw new Error(`${symbol} 缺少有效前复权日线`)
+  if (response.status === 404) throw new Error(`${symbol} 缺少有效日线`)
   if (!response.ok) throw new Error(`行情库查询失败 (${response.status})`)
   return (await response.json()).data
 }

@@ -6,7 +6,7 @@
 
 业务 API 需要 `OWNER_USER_ID`、`SUPABASE_URL`、`SUPABASE_ANON_KEY` 和至少 32 字符的 `CHAT_TOOL_APPROVAL_SECRET`，缺配置时拒绝业务请求。身份和业务库须提供兼容的用户验证与数据接口，在服务端禁用注册并限制本人访问。可选的计算服务通过 `AGENT_SERVICE_URL` 和 `AGENT_SERVICE_TOKEN` 配置。Node 入口不启动上游定时任务，未适配的队列、远程控制及会员数据服务须单独验证后再开放。
 
-前端使用 `VITE_MARKET_SOURCE=postgresql`、`VITE_ALLOW_REGISTRATION=false`、自有 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY` 构建，默认不加载 Clarity。Agent 对话的日线查询、观察篮及持仓估值从服务器查库，来源标为 `postgresql`。港美股持仓需配置 `PORTFOLIO_HKD_CNY_RATE` 或 `PORTFOLIO_USD_CNY_RATE`，缺汇率或价格时保留原估值。图表、单股和持仓分析、股票对比及导出经 `GET /api/market/daily` 查询前复权日线，需本人有效会话，每次单个标的、最多 730 条，缺数返回 404。导出仅支持前复权。此入口未提供通用供应商代理或盘中行情。
+前端使用 `VITE_MARKET_SOURCE=postgresql`、`VITE_ALLOW_REGISTRATION=false`、自有 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY` 构建，默认不加载 Clarity。Agent 对话的日线查询、观察篮及持仓估值从服务器查库，来源标为 `postgresql`。港美股持仓需配置 `PORTFOLIO_HKD_CNY_RATE` 或 `PORTFOLIO_USD_CNY_RATE`，缺汇率或价格时保留原估值。图表、单股和持仓分析、股票对比及导出经 `GET /api/market/daily` 查询日线，需本人有效会话，每次单个标的、最多 730 条，缺数返回 404。导出与图表沿用各市场的调整口径。此入口未提供通用供应商代理或盘中行情。
 
 ### 单人身份和数据隔离
 
@@ -18,17 +18,19 @@
 
 ### 美股收盘筛选
 
-VPS 只运行上游 `scripts/market_funnel_job.py --market us`，参数回测和 Optuna 留在开发机。安装 `packaging/wyckoff-screen.conf` 到 `sysusers.d` 并用 `systemd-sysusers` 创建专用账号，再安装 `wyckoff-us-funnel.service`、`wyckoff-us-funnel.timer` 和 `wyckoff-api.service`。筛选进程从 `/opt/wyckoff-funnel/app/` 运行，解释器位于相邻 `.venv/`，只允许访问本机网络。它复用只读行情凭据，不写推荐表、不发送通知。
+VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("us")`，参数回测和 Optuna 留在开发机。安装 `packaging/wyckoff-screen.conf` 到 `sysusers.d` 并用 `systemd-sysusers` 创建专用账号，再安装 `wyckoff-us-funnel.service`、`wyckoff-us-funnel.timer` 和 `wyckoff-api.service`。筛选进程从 `/opt/wyckoff-funnel/app/` 运行，解释器位于相邻 `.venv/`，只允许访问本机网络。它复用只读行情凭据，不写推荐表、不发送通知。
 
-启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每周一至五 21:35 UTC 读取运行时最新可见截面。采集任务独立运行，时间先后不保证数据完整。补齐后可用 `systemctl start wyckoff-us-funnel` 重筛。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
+启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每小时第 05、35 分钟只读核对美股表的最新日期和最大 `update_time`。报告缺失或修订标记变化时才运行筛选，在读取行情的同一事务内记录标记。日更独立执行，筛选不触发采集。补齐后可用 `systemctl start wyckoff-us-funnel` 提前检查。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
 
 ## wxjer 运行方式
 
-在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。仅授予独立账号对 `public.stock_hist_cache` 的 SELECT 权限。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。
+在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。独立账号只需对 `public.stock_hist_cache` 与 `public.us_daily_bars` 拥有 SELECT 权限。美股和基准 ETF 只查新表。用池内大写代码精确匹配，类别股使用 `BRK.B` 这样的点号格式，不覆盖大小写混合证券，缺数不回退到旧表。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。
 
-Python 日线只查 `qfq`。用 `END_CALENDAR_DAY=YYYY-MM-DD` 指定日期上限。港美股漏斗按池内截至该日的最新交易日选取有效报价，基准和历史须在同日有数据。库内缺失或非正成交额用收盘价乘成交量估算。报告列出当日缺报价、估算成交额及预筛后日线不足的数量。没有有效历史或同日基准时停止，部分覆盖时结果仅代表可用样本。分钟线、历史全市场 RPS 和未入库的市值与行业信息不能据日线推断。
+Python 沿用 `qfq` 入口。美股只使用 Massive `adjusted=true` 拆股复权，不含现金分红，成交额用 `vwap × volume` 估算，保留小数成交量。若 VWAP 为空且成交量为零，估算金额为零，原表不回写。其他市场按 `qfq` 读旧表。用 `END_CALENDAR_DAY=YYYY-MM-DD` 指定日期上限。港美股漏斗按池内截至该日的最新交易日选取有效报价，基准和历史须在同日有数据。库内缺失或非正成交额用收盘价乘成交量估算。报告列出当日缺报价、估算成交额及预筛后日线不足的数量。没有有效历史或同日基准时停止，部分覆盖时结果仅代表可用样本。分钟线、历史全市场 RPS 和未入库的市值与行业信息不能据日线推断。
 
 美股沿用上游静态 `data/market_universes/us.txt`，默认 0.5 美元、30 万美元成交额门槛，按成交额取前 3,500 只，读取 320 根日线，至少 220 根。默认基准依次为 SPY、QQQ。沿用上游成交额门槛导致空池时去掉该门槛重排的行为。历史研究使用当前成分时须注明存活偏差。
+
+Python 集成测试默认启动临时 PostgreSQL，也可显式指定 `MASSIVE_RUNTIME_TEST_DSN`。Node 集成测试在 `runtime/web/` 设置 `MASSIVE_TEST_DATABASE_URL` 后执行 `pnpm --filter @wyckoff/api test:node`。外部测试连接必须各自指向独立空库，库名以 `_test` 结尾，测试会创建表。Python 还会创建角色，使用隔离集群，禁止连接生产实例。
 
 本目录只放操作/架构说明（怎么跑、契约是什么），不放研究结论。
 
