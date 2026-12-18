@@ -29,6 +29,10 @@ import {
   PROVIDER_DEFAULT_MODELS,
   isSafeProviderBaseUrl,
   isAllowedModelBaseUrl,
+  isPublicModelUrl,
+  MODEL_SCENES,
+  readSceneModels,
+  type ModelScene,
   buildLlmUsageMetrics,
   createModelGenerationClock,
   resolveOfficialDeepSeekModel,
@@ -57,7 +61,7 @@ import {
   decideAgentLoop,
 } from '../services/chat-agent-loop'
 import { readingRoomDeepSeekWeb } from '../services/chat-deepseek-web'
-import { patchDeepSeekApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
+import { modelSessionFetch, patchDeepSeekApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
 import { appendMarketWatchModelMessage, buildStableChatSystemPrompt } from '../services/chat-prompt-prefix'
 import { getToolApprovalSecret } from '../services/runtime-readiness'
 
@@ -72,7 +76,14 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
   chatRoutes.get('/config', async (c) => {
     const auth = c.get('auth')
     const supabase = createUserSupabase(c.env, auth.accessToken)
-    const config = await loadLLMConfig(supabase, auth.userId)
+    const scene = z.enum(MODEL_SCENES).safeParse(c.req.query('scene') ?? 'chat')
+    if (!scene.success) return c.json({ error: '未知模型场景' }, 400)
+    const [config] = await loadLLMConfigs(supabase, auth.userId, c.env.MODEL_FETCH ? scene.data : undefined)
+    c.header('Cache-Control', 'private, no-store')
+    if (config && c.env.MODEL_FETCH && scene.data !== 'chat') {
+      const { provider, model, base_url, protocol, reasoning_level } = config
+      return c.json({ configured: true, provider, model, base_url, protocol, reasoning_level })
+    }
     return c.json({ configured: Boolean(config), model: config?.model || null })
   })
 
@@ -84,7 +95,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
     if (estimateMessagesSize(messages) > 60_000) return c.json({ error: '本轮上下文过长，请开启新对话或缩短问题。' }, 413)
 
     const supabase = createUserSupabase(c.env, auth.accessToken)
-    const configs = await loadLLMConfigs(supabase, auth.userId)
+    const configs = await loadLLMConfigs(supabase, auth.userId, c.env.MODEL_FETCH ? 'chat' : undefined)
     if (configs.length === 0) return c.json({ error: '请先在设置页配置 LLM API Key' }, 400)
     const runId = crypto.randomUUID()
     const sandboxTools = await sandboxToolsBuilder(c.env, auth.userId, auth.accessToken, c.get('requestId'))
@@ -102,7 +113,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
         accessToken: auth.accessToken,
         messages,
         signal: c.req.raw.signal,
-        env: c.env,
+        env: c.env.MODEL_FETCH ? { ...c.env, MODEL_FETCH: modelSessionFetch(c.env.MODEL_FETCH, body?.id) } : c.env,
         requestId: c.get('requestId'),
         runId,
         sequence: 0,
@@ -120,7 +131,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
 
 export const chatRoutes = createChatRoutes()
 
-type ChatRequestBody = { messages?: UIMessage[]; watchlist?: unknown; marketWatch?: unknown }
+type ChatRequestBody = { id?: unknown; messages?: UIMessage[]; watchlist?: unknown; marketWatch?: unknown }
 type WatchlistRequestItem = { code: string; name: string }
 
 const ALLOWED_TARGET_ORIGINS: Set<string> = new Set(ALLOWED_PROXY_TARGET_ORIGINS)
@@ -195,13 +206,13 @@ function createToolDeps(supabase: ToolDeps['supabase'], isPlanetMember: boolean)
   return { supabase, fetch: createToolFetch(), generateText, isPlanetMember }
 }
 
-function createProviderFetch(reasoningLevel?: DeepSeekReasoningLevel): typeof globalThis.fetch {
+function createProviderFetch(reasoningLevel?: DeepSeekReasoningLevel, send = globalThis.fetch): typeof globalThis.fetch {
   return async (input, init) => {
     const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const oneRouteBody = isOneRouteChatCompletion(requestUrl) ? patchOneRouteBody(init?.body) : init?.body
     const deepSeekLevel = requestUrl.endsWith('/responses') ? reasoningLevel : 'off'
     const patchedBody = patchDeepSeekApiBody(requestUrl, oneRouteBody, deepSeekLevel)
-    const response = await globalThis.fetch(input, { ...init, body: patchedBody, redirect: 'manual' })
+    const response = await send(input, { ...init, body: patchedBody, redirect: 'manual' })
     if (response.status >= 300 && response.status < 400) throw new Error('Model provider redirects are not allowed')
     if (isGeminiChatCompletion(requestUrl) && isSseResponse(response) && response.body) {
       return new Response(normalizeGeminiStream(response.body), {
@@ -232,11 +243,7 @@ export type ChatModelConfig = LLMToolConfig & {
   reasoning_level?: DeepSeekReasoningLevel
 }
 
-async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string): Promise<ChatModelConfig | null> {
-  return (await loadLLMConfigs(supabase, userId))[0] || null
-}
-
-export async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string): Promise<ChatModelConfig[]> {
+export async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string, scene?: ModelScene): Promise<ChatModelConfig[]> {
   const { data } = await supabase
     .from('user_settings')
     .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
@@ -245,14 +252,18 @@ export async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: str
   if (!data) return []
   const settings = data as UserSettingsRow
   const activeProvider = String(settings.chat_provider || '1route')
+  const choice = scene && readSceneModels(settings.custom_providers)[scene]
   const custom = parseCustomProviders(settings.custom_providers)
-  const providers = Array.from(new Set([activeProvider, 'openai', 'deepseek', 'gemini', 'anthropic', ...Object.keys(custom)]))
-  return providers
-    .filter((provider) => !['zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider))
-    .flatMap((provider) => {
-      const config = configForProvider(settings, provider)
-      return config ? [normalizeDeepSeekChatConfig({ ...config, provider })] : []
-    })
+  // Personal prompts can contain holdings. Never retry them on an unrelated provider.
+  const providers = scene ? [choice?.provider ?? activeProvider]
+    : Array.from(new Set([activeProvider, 'openai', 'deepseek', 'gemini', 'anthropic', ...Object.keys(custom)]))
+  return providers.flatMap((provider) => {
+    const config = configForProvider(settings, provider)
+    if (!config) return []
+    const allowed = scene ? isPublicModelUrl(config.base_url)
+      : isSafeProviderBaseUrl(config.base_url) && isAllowedModelBaseUrl(config.base_url)
+    return allowed ? [normalizeDeepSeekChatConfig({ ...config, provider, model: choice?.model || config.model })] : []
+  })
 }
 
 function normalizeDeepSeekChatConfig(config: ChatModelConfig): ChatModelConfig {
@@ -266,7 +277,7 @@ function normalizeDeepSeekChatConfig(config: ChatModelConfig): ChatModelConfig {
 
 type UserSettingsRow = Record<string, string | Record<string, unknown> | null>
 
-function configForProvider(data: UserSettingsRow, provider = String(data.chat_provider || '1route')): (LLMToolConfig & { protocol?: 'openai' | 'anthropic' }) | null {
+function configForProvider(data: UserSettingsRow, provider: string): (LLMToolConfig & { protocol?: 'openai' | 'anthropic' }) | null {
   if (['zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider)) return null
   if (provider === 'gemini') return knownProviderConfig(data, 'gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', PROVIDER_DEFAULT_MODELS.gemini)
   if (provider === 'openai') return knownProviderConfig(data, 'openai', PROVIDER_BASE_URLS.openai, PROVIDER_DEFAULT_MODELS.openai)
@@ -282,7 +293,7 @@ function knownProviderConfig(data: UserSettingsRow, provider: string, fallbackBa
   const api_key = String(data[`${provider}_api_key`] || '')
   const model = String(data[`${provider}_model`] || fallbackModel)
   const base_url = String(data[`${provider}_base_url`] || fallbackBaseUrl)
-  return api_key && model && isSafeProviderBaseUrl(base_url) && isAllowedModelBaseUrl(base_url) ? { api_key, model, base_url } : null
+  return api_key.trim() && model.trim() ? { api_key: api_key.trim(), model: model.trim(), base_url: base_url.trim() } : null
 }
 
 function customProviderConfig(data: UserSettingsRow, provider: string): LLMToolConfig | null {
@@ -291,7 +302,7 @@ function customProviderConfig(data: UserSettingsRow, provider: string): LLMToolC
   const api_key = info.apikey || info.api_key || ''
   const model = info.model || defaultModelForProvider(provider)
   const base_url = info.baseurl || info.base_url || defaultBaseUrlForProvider(provider)
-  return api_key && model && isSafeProviderBaseUrl(base_url) && isAllowedModelBaseUrl(base_url) ? { api_key, model, base_url } : null
+  return api_key.trim() && model.trim() ? { api_key: api_key.trim(), model: model.trim(), base_url: base_url.trim() } : null
 }
 
 function defaultModelForProvider(provider: string): string {
@@ -513,7 +524,7 @@ function buildChatSystemPrompt(transport: 'chat' | 'responses', standaloneGuidan
 }
 
 export function prepareReadingRoomAttempt(args: ChatResilienceArgs, config: ChatModelConfig) {
-  const resolved = resolveChatLanguageModel(config, createProviderFetch(config.reasoning_level))
+  const resolved = resolveChatLanguageModel(config, createProviderFetch(config.reasoning_level, args.env?.MODEL_FETCH))
   const web = readingRoomDeepSeekWeb({
     configs: args.configs,
     // 免费车道冻结，工具只给会员。这里的值就是 isActivePlanetMember 的结果。

@@ -8,12 +8,13 @@ import {
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
   isAllowedModelBaseUrl,
+  isPublicModelUrl,
   resolveOfficialDeepSeekModel,
   type Provider,
 } from '@wyckoff/shared'
 import { authMiddleware, type AuthContext } from '../middleware/auth'
 import type { Env } from '../app'
-import { patchDeepSeekApiBody } from '../services/chat-language-model'
+import { anthropicBaseUrl, modelSessionFetch, patchDeepSeekApiBody } from '../services/chat-language-model'
 
 type SettingsBindings = { Bindings: Env; Variables: { auth: AuthContext } }
 type ModelTestConfig = z.infer<typeof MODEL_TEST_SCHEMA>
@@ -36,12 +37,13 @@ settingsRoutes.post('/test-model', async (c) => {
   if (!parsed.success) return c.json({ ok: false, error: '模型配置不完整' }, 400)
 
   const config = normalizeModelConfig(parsed.data)
-  const baseUrl = allowedProviderBaseUrl(config.provider, config.base_url)
-  if (!baseUrl) return c.json({ ok: false, error: '模型 Base URL 不在允许列表内' }, 400)
+  const allowed = c.env.MODEL_FETCH ? isPublicModelUrl : isAllowedModelBaseUrl
+  if (!allowed(config.base_url)) return c.json({ ok: false, error: '模型 API 地址无效或不可用' }, 400)
 
   try {
     const result = await generateText({
-      model: providerModel({ ...config, base_url: baseUrl }),
+      model: providerModel(config, c.env.MODEL_FETCH && modelSessionFetch(c.env.MODEL_FETCH)),
+      maxRetries: 0,
       prompt: '请仅回复 OK。这是一条 Wyckoff 设置页模型连通性测试请求。',
       temperature: 0,
       maxOutputTokens: 8,
@@ -55,7 +57,9 @@ settingsRoutes.post('/test-model', async (c) => {
       sample: result.text.slice(0, 40),
     })
   } catch (error) {
-    return c.json({ ok: false, error: normalizeConnectivityError(error) }, 502)
+    const status = error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number'
+      ? ` (HTTP ${error.statusCode})` : ''
+    return c.json({ ok: false, error: `模型连接失败${status}，请检查地址、密钥和模型 ID` }, 502)
   }
 })
 
@@ -116,20 +120,16 @@ function providerDefaultBaseUrl(provider: Provider): string {
   return PROVIDER_BASE_URLS[provider]
 }
 
-function allowedProviderBaseUrl(provider: Provider, raw: string): string {
-  const baseUrl = raw || providerDefaultBaseUrl(provider)
-  return isAllowedModelBaseUrl(baseUrl) ? baseUrl : ''
-}
-
-function providerModel(config: Required<ModelTestConfig>) {
+function providerModel(config: Required<ModelTestConfig>, send = globalThis.fetch) {
   if (config.provider === 'anthropic') {
-    return createAnthropic({ apiKey: config.api_key, baseURL: config.base_url }).chat(config.model)
+    const baseURL = anthropicBaseUrl(config.base_url)
+    return createAnthropic({ apiKey: config.api_key, baseURL, fetch: send }).chat(config.model)
   }
   const resolved = resolveOfficialDeepSeekModel(config.provider, config.model, config.base_url)
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const body = config.provider === 'deepseek' ? patchDeepSeekApiBody(requestUrl, init?.body, 'off') : init?.body
-    return globalThis.fetch(input, { ...init, body })
+    return send(input, { ...init, body, redirect: 'error' })
   }
   return createOpenAI({ apiKey: config.api_key, baseURL: config.base_url, fetch: fetchImpl }).chat(resolved.model)
 }

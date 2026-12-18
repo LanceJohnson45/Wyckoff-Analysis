@@ -187,7 +187,7 @@ function useFullDiagnosisRunner() {
     const abort = startDiagnosisRun(abortRef, streamBuf, flushTimer)
     resetDiagnosisState(setError, setResult, setStreamingReport, setLoading, setProgress, total)
     try {
-      const [configs, keys] = await Promise.all([loadLLMConfigCandidates(user.id), getUserDataKeys(user.id)])
+      const [configs, keys] = await Promise.all([loadLLMConfigCandidates(user.id, 'portfolio'), getUserDataKeys(user.id)])
       if (configs.length === 0) return setError(databaseMarket ? 'missing-model' : t('portfolio.missingModel'))
       setModel(configs[0]?.model || 'unknown')
 

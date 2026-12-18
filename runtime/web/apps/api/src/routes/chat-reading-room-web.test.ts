@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { generateText } from 'ai'
 import { prepareReadingRoomAttempt } from './chat'
 
 type AttemptArgs = Parameters<typeof prepareReadingRoomAttempt>[0]
@@ -18,6 +19,24 @@ function attemptArgs(cloudPortfolioEnabled: boolean): AttemptArgs {
 }
 
 describe('prepareReadingRoomAttempt web wiring', () => {
+  it('uses the private transport for both the main chat and nested analysis', async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+      choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop', index: 0 }],
+    }))
+    const args = attemptArgs(false)
+    args.env = { ...args.env, MODEL_FETCH: send }
+    const config = { ...OPENAI, model: 'desk', base_url: 'https://models.example.org/v1' }
+    const { resolved } = prepareReadingRoomAttempt(args, config as AttemptConfig)
+    for (const model of [resolved.model, resolved.nestedModel]) {
+      await generateText({ model, prompt: 'test', maxRetries: 0 })
+    }
+    expect(send).toHaveBeenCalledTimes(2)
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toBe(`${config.base_url}/chat/completions`)
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'desk' })
+    }
+  })
+
   it('gives members both tools and the guidance on a model without Responses web_search', () => {
     const attempt = prepareReadingRoomAttempt(attemptArgs(true), OPENAI as AttemptConfig)
     expect(attempt.tools).toHaveProperty('deepseek_web_search')

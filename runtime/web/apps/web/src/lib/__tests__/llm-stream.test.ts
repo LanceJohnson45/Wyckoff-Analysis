@@ -22,7 +22,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+vi.mock('../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'owner' } } }) } } }))
+
 describe('streamLLMResponse', () => {
+  it('sends personal reports to the same origin with session authorization only', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}', 'data: [DONE]', ''])))
+    const config: LLMConfig = { scene: 'battle', api_key: '', model: 'compare', base_url: 'https://models.example.org/v1' }
+    expect(await streamLLMResponse(config, [{ role: 'user', content: 'hi' }])).toBe('ok')
+    const [url, init] = fetchCall()
+    expect(url).toBe('/api/reports/battle')
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer owner', 'X-Report-ID': expect.any(String) })
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: 'compare', stream: true })
+  })
+
   it('streams OpenAI-compatible chat completions', async () => {
     const config: LLMConfig = {
       api_key: 'openai-key',

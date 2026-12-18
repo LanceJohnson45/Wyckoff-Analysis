@@ -45,6 +45,7 @@ export async function streamLLMResponse(
   const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
   const maxSegments = officialDeepSeek && protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
   const initialMaxTokens = Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+  const reportId = config.scene ? crypto.randomUUID() : undefined
   let requestMessages = [...messages]
   let result = ''
 
@@ -53,6 +54,13 @@ export async function streamLLMResponse(
       ? Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
       : opts.maxTokens
     const request = buildStreamRequest(config, requestMessages, { ...opts, maxTokens }, protocol)
+    if (config.scene && reportId) {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('请重新登录')
+      request.url = `/api/reports/${config.scene}`
+      request.headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, 'X-Report-ID': reportId }
+    }
     const segment = await fetchStreamSegment(request, protocol, opts)
     result += segment.text
     if (segment.finishReason !== 'length') {
@@ -83,7 +91,8 @@ async function fetchStreamSegment(
   })
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
-    throw new Error(err.error?.message || `模型请求失败 (${response.status})`)
+    const message = typeof err.error === 'string' ? `${err.error} (${response.status})` : err.error?.message
+    throw new Error(message || `模型请求失败 (${response.status})`)
   }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('响应无可读流')

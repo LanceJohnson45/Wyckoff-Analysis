@@ -120,7 +120,7 @@ function useBattleRunner() {
     streamBuf.current = ''
     setLoading(true); setError(''); setStocks([]); setBenchmark([]); setSelectedCodes([]); setReport(''); setModel('unknown')
     try {
-      const [configs, keys, targets] = await Promise.all([loadLLMConfigCandidates(user.id), getUserDataKeys(user.id), resolveTargets(input)])
+      const [configs, keys, targets] = await Promise.all([loadLLMConfigCandidates(user.id, 'battle'), getUserDataKeys(user.id), resolveTargets(input)])
       if (configs.length === 0) return setError(databaseMarket ? 'missing-model' : t('battle.missingModel'))
       setModel(configs[0]?.model || 'unknown')
       if (!databaseMarket && !keys.tickflow) throw new Error(upgradeMessage())

@@ -5,15 +5,13 @@ import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS } from '@wyckoff/shared'
-import type { Provider } from '@wyckoff/shared'
+import { MODEL_SCENES, readSceneModels, type ModelScene, type Provider, type SceneModels } from '@wyckoff/shared'
+import {
+  buildCustomProviders, effectiveModel, invalidModelUrl, parseCustomProviders, sameScenes,
+  type ModelDraft, type ProviderConfig,
+} from '@/lib/settings-models'
 import { usePreferences } from '@/lib/preferences'
 import { buildSettingsCapabilityRows, summarizeSettingsCapabilities } from '@/lib/settings-capabilities'
-
-interface ProviderConfig {
-  api_key: string
-  model: string
-  base_url: string
-}
 
 type SettingsTab = 'capability' | 'sources' | 'model' | 'notifications' | 'account'
 type SettingsRow = Record<string, unknown>
@@ -78,7 +76,7 @@ export function SettingsPage() {
             )}
             {activeTab === 'sources' && <SourcesPanel tickflowKey={form.tickflowKey} setTickflowKey={form.setTickflowKey} />}
             {activeTab === 'model' && (
-              <ModelPanel chatProvider={form.chatProvider} configs={form.configs} setChatProvider={form.setChatProvider} updateConfig={form.updateConfig} />
+              <ModelPanel {...form} showToast={showToast} />
             )}
             {activeTab === 'notifications' && (
               <NotificationsPanel
@@ -149,20 +147,12 @@ function useSettingsForm(
 
   const handleSave = useCallback(async () => {
     if (!userId) return
+    const snapshot = draft.toSnapshot()
+    const invalid = databaseMarket && PROVIDERS.find((id) => invalidModelUrl(snapshot.configs[id]?.base_url ?? ''))
+    if (invalid) return showToast(`${PROVIDER_LABELS[invalid]} · ${t('settings.invalidModelUrl')}`, 'error')
     setSaving(true)
     clearToast()
-    const snapshot = draft.toSnapshot()
-    const { error } = await supabase.from('user_settings').upsert(buildSettingsPayload({
-      userId,
-      chatProvider: snapshot.chatProvider,
-      configs: snapshot.configs,
-      tickflowKey: snapshot.tickflowKey,
-      feishuWebhook: snapshot.feishuWebhook,
-      wecomWebhook: snapshot.wecomWebhook,
-      dingtalkWebhook: snapshot.dingtalkWebhook,
-      tgBotToken: snapshot.tgBotToken,
-      tgChatId: snapshot.tgChatId,
-    }))
+    const { error } = await supabase.from('user_settings').upsert(buildSettingsPayload({ ...snapshot, userId }))
     setSaving(false)
     if (!error) setSavedSnapshot({ ...snapshot, configs: cloneProviderConfigs(snapshot.configs) })
     showToast(error ? t('settings.saveFailed', { message: error.message }) : t('settings.saved'), error ? 'error' : 'success')
@@ -181,6 +171,8 @@ function useSettingsForm(
 function useSettingsDraftState() {
   const [chatProvider, setChatProvider] = useState<Provider>('1route')
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>(() => buildDefaultProviderConfigs())
+  const [scenes, setScenes] = useState<SceneModels>({})
+  const [customProviders, setCustomProviders] = useState<unknown>()
   const [tickflowKey, setTickflowKey] = useState('')
   const [feishuWebhook, setFeishuWebhook] = useState('')
   const [wecomWebhook, setWecomWebhook] = useState('')
@@ -189,17 +181,19 @@ function useSettingsDraftState() {
   const [tgChatId, setTgChatId] = useState('')
 
   const fields = {
-    chatProvider, setChatProvider, configs, tickflowKey, setTickflowKey,
+    chatProvider, setChatProvider, configs, scenes, setScenes, customProviders, tickflowKey, setTickflowKey,
     feishuWebhook, setFeishuWebhook, wecomWebhook, setWecomWebhook,
     dingtalkWebhook, setDingtalkWebhook, tgBotToken, setTgBotToken, tgChatId, setTgChatId,
   }
 
   const toSnapshot = useCallback((): SettingsDraftSnapshot => ({
-    chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
-  }), [chatProvider, configs, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tickflowKey, wecomWebhook])
+    chatProvider, configs, scenes, customProviders, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
+  }), [chatProvider, configs, scenes, customProviders, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tickflowKey, wecomWebhook])
 
   const applySnapshot = useCallback((next: SettingsDraftSnapshot) => {
     setChatProvider(next.chatProvider)
+    setScenes(next.scenes)
+    setCustomProviders(next.customProviders)
     setConfigs(cloneProviderConfigs(next.configs))
     setTickflowKey(next.tickflowKey)
     setFeishuWebhook(next.feishuWebhook)
@@ -223,7 +217,8 @@ function useSettingsCapabilityView(
   fields: ReturnType<typeof useSettingsDraftState>['fields'],
   savedSnapshot: SettingsDraftSnapshot,
 ) {
-  const { chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId } = fields
+  const { chatProvider, configs, tickflowKey, scenes } = fields
+  const scenesSaved = sameScenes(scenes, savedSnapshot.scenes)
   const activeModelConfig = configs[chatProvider]
   const savedModelConfig = savedSnapshot.configs[savedSnapshot.chatProvider]
   const settingsCapabilities = useMemo(
@@ -233,20 +228,15 @@ function useSettingsCapabilityView(
       modelProviderLabel: PROVIDER_LABELS[chatProvider],
       modelConfig: activeModelConfig,
       savedModelConfig,
-      providerMatchesSaved: chatProvider === savedSnapshot.chatProvider,
+      providerMatchesSaved: scenesSaved && chatProvider === savedSnapshot.chatProvider,
     }),
-    [tickflowKey, chatProvider, activeModelConfig, savedSnapshot, savedModelConfig],
+    [tickflowKey, chatProvider, activeModelConfig, savedSnapshot, savedModelConfig, scenesSaved],
   )
   const settingsCapabilitySummary = useMemo(
     () => summarizeSettingsCapabilities(settingsCapabilities),
     [settingsCapabilities],
   )
-  const hasUnsavedDraft = useMemo(
-    () => !sameSettingsSnapshot(savedSnapshot, {
-      chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
-    }),
-    [savedSnapshot, chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId],
-  )
+  const hasUnsavedDraft = !scenesSaved || !sameSettingsSnapshot(savedSnapshot, fields)
   return { settingsCapabilities, settingsCapabilitySummary, hasUnsavedDraft }
 }
 
@@ -255,6 +245,8 @@ function snapshotFromSettingsRow(data: SettingsRow): SettingsDraftSnapshot {
   const configs = buildProviderConfigsFromSettings(data)
   return {
     chatProvider: provider,
+    scenes: databaseMarket ? readSceneModels(data.custom_providers) : {},
+    customProviders: data.custom_providers,
     configs: cloneProviderConfigs(configs),
     tickflowKey: String(data.tickflow_api_key || ''),
     feishuWebhook: String(data.feishu_webhook || ''),
@@ -307,6 +299,7 @@ function useConnectivityTests(args: {
       showToast(t('settings.testModelMissing'), 'error')
       return
     }
+    if (databaseMarket && invalidModelUrl(config.base_url)) return showToast(t('settings.invalidModelUrl'), 'error')
     if (!window.confirm(t('settings.testModelConfirm'))) return
     await runConnectivityTest('model', '/api/settings/test-model', {
       provider: chatProvider,
@@ -314,6 +307,7 @@ function useConnectivityTests(args: {
       model: config.model,
       base_url: config.base_url,
     })
+    return true
   }, [activeModelConfig, chatProvider, runConnectivityTest, showToast, t])
 
   const handleDataSourceTest = useCallback(async () => {
@@ -525,7 +519,7 @@ function CapabilityRow({ row }: { row: ReturnType<typeof buildSettingsCapability
           {row.badgeLabels?.map((label) => <Badge key={label}>{label}</Badge>)}
         </div>
         <div className="mt-1 text-xs text-muted-foreground font-medium">{row.capabilityLabelKeys.map((key) => t(key)).join(' · ')}</div>
-        <div className="mt-1 text-[11px] text-muted-foreground/80 leading-relaxed">{t(row.noteKey)}</div>
+        <div className="mt-1 text-[11px] text-muted-foreground/80 leading-relaxed">{t(databaseMarket && row.id === 'reading-model' ? 'settings.defaultModelNote' : row.noteKey)}</div>
         {databaseMarket && row.id === 'reading-model' && !row.isReady && (
           <Link to="/settings#model" className="text-sm text-primary underline">{t('settings.modelConfig')}</Link>
         )}
@@ -553,20 +547,67 @@ function SourcesPanel({ tickflowKey, setTickflowKey }: { tickflowKey: string; se
   )
 }
 
-function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
-  chatProvider: Provider
-  configs: Record<string, ProviderConfig>
+type SceneProps = ModelDraft & {
+  setScenes: (scenes: SceneModels) => void
+  showToast: (message: string, kind?: ToastKind) => void
+}
+
+function SceneRow({ scene, draft }: { scene: ModelScene; draft: SceneProps }) {
+  const { t } = usePreferences()
+  const label = t(`nav.${scene}`)
+  const entry = draft.scenes[scene]
+  const config = effectiveModel(draft, scene)
+  const { provider, model, base_url, api_key } = config
+  const issue = invalidModelUrl(base_url) ? t('settings.invalidModelUrl')
+    : !api_key || !model ? t('settings.testModelMissing') : ''
+  const connectivity = useConnectivityTests({
+    chatProvider: provider, activeModelConfig: config, showToast: draft.showToast, tickflowKey: '',
+  })
+  const [tested, setTested] = useState<typeof config>()
+  const matches = tested?.provider === provider && tested.model === model
+    && tested.api_key === api_key && tested.base_url === base_url
+  const change = (id: Provider | '', value = '') => {
+    const next = { ...draft.scenes }
+    if (id) next[scene] = { provider: id, model: value }
+    else delete next[scene]
+    draft.setScenes(next)
+  }
+  const field = 'min-h-11 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-base sm:text-sm disabled:opacity-60'
+  return (
+    <fieldset className="min-w-0 space-y-2 border-t border-border pt-3">
+      <legend className="pr-2 text-sm font-semibold">{label}</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <select className={field} aria-label={`${label} · ${t('settings.sceneProvider')}`} value={entry?.provider ?? ''}
+          onChange={(e) => change(e.target.value as Provider | '')}>
+          <option value="">{t('settings.followDefault')}</option>
+          {PROVIDERS.map((id) => <option key={id} value={id}>{PROVIDER_LABELS[id]}</option>)}
+        </select>
+        <input className={field} aria-label={`${label} · ${t('settings.model')} ID`} disabled={!entry}
+          autoCapitalize="none" spellCheck={false} value={entry?.model ?? ''} placeholder={model}
+          onChange={(e) => change(provider, e.target.value)} />
+      </div>
+      <ConnectivityButton label={t('settings.testModel')} runningLabel={t('settings.testing')}
+        running={connectivity.testing.model} disabled={Boolean(issue)}
+        hint={`${PROVIDER_LABELS[provider]} · ${model}`}
+        result={issue ? { ok: false, message: issue } : matches ? connectivity.testResults.model : null}
+        onClick={async () => { if (await connectivity.handleModelTest()) setTested(config) }} />
+    </fieldset>
+  )
+}
+
+function ModelPanel(props: SceneProps & {
   setChatProvider: (provider: Provider) => void
   updateConfig: (provider: string, field: keyof ProviderConfig, value: string) => void
 }) {
   const { t } = usePreferences()
+  const { chatProvider, configs, setChatProvider, updateConfig } = props
   return (
     <section className="space-y-5">
       {!databaseMarket && <PromoPanel icon={<Brain size={15} />} title={t('settings.modelConfig')} body={t('settings.oneRoutePromo')} href="https://www.1route.dev/register?aff=359904261" tone="indigo" />}
       <div className="glass-panel rounded-2xl p-5 shadow-sm space-y-4">
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">{t('settings.provider')}</label>
-          <select
+          <label htmlFor="default-provider" className="mb-1.5 block text-xs font-semibold text-muted-foreground">{t(databaseMarket ? 'settings.defaultProvider' : 'settings.provider')}</label>
+          <select id="default-provider"
             value={chatProvider}
             onChange={(e) => setChatProvider(e.target.value as Provider)}
             className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary font-medium"
@@ -574,6 +615,11 @@ function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
             {PROVIDERS.map((provider) => <option key={provider} value={provider}>{PROVIDER_LABELS[provider]}</option>)}
           </select>
         </div>
+        {databaseMarket && <>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t('settings.sceneHint')}</p>
+          <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">{t('settings.keySafety')}</p>
+          {MODEL_SCENES.map((scene) => <SceneRow key={scene} scene={scene} draft={props} />)}
+        </>}
       </div>
       <div className="space-y-3">
         {(databaseMarket ? [chatProvider, ...PROVIDERS.filter((id) => id !== chatProvider)] : PROVIDERS).map((provider) => (
@@ -597,6 +643,7 @@ function ProviderDetails({ provider, active, config, updateConfig }: {
       <summary className="flex items-center justify-between cursor-pointer p-4 text-xs font-bold select-none hover:bg-muted/30 transition-colors">
         <div className="flex items-center gap-2">
           <span>{PROVIDER_LABELS[provider]}</span>
+          {databaseMarket && config && invalidModelUrl(config.base_url) && <span className="text-red-600">{t('settings.invalidModelUrl')}</span>}
           {hasKey && <span className="flex h-1.5 w-1.5 rounded-full bg-indigo-500 pulse-dot" />}
         </div>
         <span className="text-muted-foreground transition-transform duration-200 group-open:rotate-180">
@@ -769,7 +816,7 @@ function buildProviderConfigsFromSettings(data: SettingsRow): Record<string, Pro
       }
       continue
     }
-    const info = custom[provider] || {}
+    const info = normalizeProviderInfo(custom[provider])
     cfgs[provider] = {
       api_key: info.apikey || info.api_key || '',
       model: info.model || PROVIDER_DEFAULT_MODELS[provider],
@@ -779,17 +826,7 @@ function buildProviderConfigsFromSettings(data: SettingsRow): Record<string, Pro
   return cfgs
 }
 
-function buildSettingsPayload(args: {
-  userId: string
-  chatProvider: Provider
-  configs: Record<string, ProviderConfig>
-  tickflowKey: string
-  feishuWebhook: string
-  wecomWebhook: string
-  dingtalkWebhook: string
-  tgBotToken: string
-  tgChatId: string
-}) {
+function buildSettingsPayload(args: SettingsDraftSnapshot & { userId: string }) {
   return {
     user_id: args.userId,
     chat_provider: args.chatProvider,
@@ -805,35 +842,13 @@ function buildSettingsPayload(args: {
     anthropic_api_key: args.configs.anthropic?.api_key || '',
     anthropic_model: args.configs.anthropic?.model || PROVIDER_DEFAULT_MODELS.anthropic,
     anthropic_base_url: args.configs.anthropic?.base_url || PROVIDER_BASE_URLS.anthropic,
-    custom_providers: buildCustomProviders(args.configs),
+    custom_providers: buildCustomProviders(args.customProviders, args.configs['1route'], databaseMarket ? args.scenes : undefined),
     ...(databaseMarket ? {} : { tickflow_api_key: args.tickflowKey }),
     feishu_webhook: args.feishuWebhook,
     wecom_webhook: args.wecomWebhook,
     dingtalk_webhook: args.dingtalkWebhook,
     tg_bot_token: args.tgBotToken,
     tg_chat_id: args.tgChatId,
-  }
-}
-
-function buildCustomProviders(configs: Record<string, ProviderConfig>): Record<string, object> {
-  const oneRoute = configs['1route']
-  if (!oneRoute) return {}
-  return {
-    '1route': {
-      apikey: oneRoute.api_key,
-      model: oneRoute.model || PROVIDER_DEFAULT_MODELS['1route'],
-      baseurl: oneRoute.base_url || PROVIDER_BASE_URLS['1route'],
-    },
-  }
-}
-
-function parseCustomProviders(raw: unknown): Record<string, CustomProviderInfo> {
-  try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {})
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, normalizeProviderInfo(value)]))
-  } catch {
-    return {}
   }
 }
 
@@ -876,9 +891,8 @@ function statusDotClass(status: ReturnType<typeof buildSettingsCapabilityRows>[n
   return 'text-rose-500 bg-rose-500'
 }
 
-interface SettingsDraftSnapshot {
-  chatProvider: Provider
-  configs: Record<string, ProviderConfig>
+interface SettingsDraftSnapshot extends ModelDraft {
+  customProviders?: unknown
   tickflowKey: string
   feishuWebhook: string
   wecomWebhook: string
@@ -890,6 +904,7 @@ interface SettingsDraftSnapshot {
 function emptySettingsSnapshot(): SettingsDraftSnapshot {
   return {
     chatProvider: '1route',
+    scenes: {},
     configs: buildDefaultProviderConfigs(),
     tickflowKey: '',
     feishuWebhook: '',

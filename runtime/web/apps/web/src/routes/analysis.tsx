@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { useNavigate, useSearchParams } from 'react-router'
 import { Loader2, Play } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
-import { loadLLMConfig, loadLLMConfigCandidates } from '@/lib/chat-agent'
+import { loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-stream'
 import { clearStreamFlush, scheduleStreamFlush } from '@/lib/stream-render'
 import { MarkdownContent } from '@/components/markdown'
@@ -120,11 +120,12 @@ function usePrerequisites(userId: string | undefined): Prerequisites {
   useEffect(() => {
     if (!userId) return
     setCheckingConfig(true)
-    void Promise.all([loadLLMConfig(userId), getUserDataKeys(userId)])
-      .then(([config, dataKeys]) => {
-        setHasModelConfig(Boolean(config?.api_key && config.model))
+    void Promise.all([loadLLMConfigCandidates(userId, 'analysis'), getUserDataKeys(userId)])
+      .then(([configs, dataKeys]) => {
+        setHasModelConfig(configs.length > 0)
         setHasDataKeys(databaseMarket || Boolean(dataKeys.tickflow || dataKeys.tushare))
       })
+      .catch(() => setHasModelConfig(false))
       .finally(() => setCheckingConfig(false))
   }, [userId])
 
@@ -172,10 +173,10 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
     if (!resolved) { setError(t('analysis.invalidStockCode')); setStep(null); return }
     const abort = startAnalysisRequest(abortRef, search, resolved, setError, setLoading, setResult, setStreamingReport, setEarlyKline, setModelStatus)
     try {
-      const [configs, dataKeys] = await Promise.all([loadLLMConfigCandidates(userId), getUserDataKeys(userId)])
+      const [configs, dataKeys] = await Promise.all([loadLLMConfigCandidates(userId, 'analysis'), getUserDataKeys(userId)])
       const config = configs[0]
-      setHasModelConfig(Boolean(config?.api_key && config?.model))
-      if (!config?.api_key || !config.model) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
+      setHasModelConfig(Boolean(config))
+      if (!config) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
       setStep('kline')
       const [klineData, valueSnapshot] = await Promise.all([
         fetchKlineWithQuality(resolved.code, dataKeys, userId),

@@ -22,6 +22,14 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每小时第 05、35 分钟只读核对美股表的最新日期和最大 `update_time`。报告缺失或修订标记变化时才运行筛选，在读取行情的同一事务内记录标记。日更独立执行，筛选不触发采集。补齐后可用 `systemctl start wyckoff-us-funnel` 提前检查。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
 
+### 个人站的模型设置
+
+在 `/settings#model` 填写默认供应商的密钥、模型 ID 和可信公网 HTTPS 基址。OpenAI 兼容接口填到版本路径，例如 `https://models.example.org/v1`，服务端拼接 `/chat/completions`。Anthropic 兼容接口可填到 `/v1`，服务端补齐 `/v1/messages`。仅接受公网域名和标准 HTTPS 端口，拒绝地址中的账号、密码、查询参数、片段、私网解析和重定向。域名无需预先登记。请先核对地址，模型测试会将所选密钥发送给该服务并可能计费。订阅的可用范围以供应商规定为准。
+
+OpenCode Console 的 OpenAI 兼容基址按[官方文档](https://opencode.ai/docs/console/harnesses/)区分按量和 Go 套餐。站点向官方 `/inference/` 接口发送真实客户端标识 `wyckoff-research/1.0` 和会话标识。Go 要求典型编程助手流量，投研场景请先确认授权范围。
+
+读盘室（含对话内工具）、单股分析、多股对抗和持仓诊断各选一个供应商。留空模型 ID 使用该供应商的模型，选择「跟随默认」则使用全局配置。一个密钥可配多个场景的不同模型。测试通过后仍需保存。场景覆盖保存在 `user_settings.custom_providers.__scenes`，只记录供应商与模型 ID，无需迁移。个人版调用失败不会换供应商重发。`GET /api/chat/config?scene=analysis` 查询本人场景，`POST /api/reports/{analysis|battle|portfolio}` 根据服务端保存的设置转发报告流，读盘室使用 `/api/chat`。该行为仅适用于个人 Node 站，公共 Worker 和行情代理保留原有限制。
+
 ### 个人站手机端与收盘复盘
 
 手机从站点根路径登录，左上角打开导航。`/m` 仅用于已有电脑配对的遥控会话。`/settings#model` 配置个人模型，未配置时仍可筛选、画线、复盘和导出。个人版 `/fib` 要求登录，A 股和美股图表均走同源日线，三年档最多 730 根。`/membership` 回到设置。未启用模拟交易时，影子账户显示状态，不调用上游账本。

@@ -12,6 +12,7 @@ export {
   isSafeProviderBaseUrl,
 } from './constants'
 export type { Provider } from './constants'
+export { MODEL_SCENES, readSceneModels, isPublicModelUrl, type ModelScene, type SceneModels } from './model-scenes'
 export {
   PLANET_MEMBERSHIP_TIME_ZONE,
   PLANET_MEMBERSHIP_URL,
