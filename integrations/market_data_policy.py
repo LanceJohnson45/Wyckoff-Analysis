@@ -123,6 +123,56 @@ def fetch_cn_listing_dates(exchange: str) -> dict[str, dict[str, str]]:
     return result
 
 
+def reconcile_cn_fallback(
+    records: list[dict[str, str]], target: date, previously_traded: set[str],
+) -> list[dict[str, str]]:
+    """逐市场校准新浪备用名单，仅按明确的终止上市日期剔除过期代码。"""
+    import akshare as ak
+    import pandas as pd
+    import structlog
+
+    logger = structlog.get_logger()
+    names = {row["code"]: row["name"] for row in records}
+    original = set(names)
+    for code in previously_traded:
+        names.setdefault(code, code)
+    for exchange, prefixes, fetch, fields, retired, retired_fields in (
+        ("sz", ("00", "30"), ak.stock_info_sz_name_code, ("A股代码", "A股简称", "A股上市日期"),
+         ak.stock_info_sz_delist, ("证券代码", "终止上市日期")),
+        # AKShare 将上交所终止上市公司表的 DELIST_DATE 映射为“暂停上市日期”。
+        ("sh", ("60",), ak.stock_info_sh_name_code, ("证券代码", "证券简称", "上市日期"),
+         ak.stock_info_sh_delist, ("公司代码", "暂停上市日期")),
+    ):
+        try:
+            frame = fetch(symbol="A股列表" if exchange == "sz" else "主板A股")
+            active = {}
+            for raw, name, listed in frame[list(fields)].dropna().itertuples(index=False, name=None):
+                code = str(raw).zfill(6)
+                if len(code) == 6 and code.isdigit() and code.startswith(prefixes) and pd.Timestamp(listed).date() <= target:
+                    active[code] = str(name)
+            if not active:
+                raise ValueError("交易所无有效上市名单")
+        except Exception as exc:
+            logger.warning("cn_exchange_list_unavailable", exchange=exchange, error_type=type(exc).__name__)
+            continue
+        names.update(active)
+        # 只有备用名单多出的代码才核对摘牌表。交易所缺行或空行情均不能单独作为退市依据。
+        extra = {code for code in original - active.keys() - previously_traded if code.startswith(prefixes)}
+        if not extra:
+            continue
+        try:
+            frame = retired(symbol="终止上市公司" if exchange == "sz" else "全部")
+            for raw, ended in frame[list(retired_fields)].dropna().itertuples(index=False, name=None):
+                code = str(raw).zfill(6)
+                if code in extra and pd.Timestamp(ended).date() <= target:
+                    names.pop(code, None)
+                    logger.info("cn_exchange_delisted", exchange=exchange, code=code, delist_date=str(ended))
+        except Exception as exc:
+            logger.warning("cn_exchange_delist_unavailable", exchange=exchange, error_type=type(exc).__name__)
+    logger.info("cn_sina_reconciled", added=sorted(names.keys() - original), removed=sorted(original - names.keys()))
+    return [{"code": code, "name": name} for code, name in sorted(names.items())]
+
+
 def yahoo_first_trade_date(symbol: str) -> date | None:
     """读取Yahoo明确给出的firstTradeDate，不把最早缓存行推断为上市日。"""
     import yfinance as yf
