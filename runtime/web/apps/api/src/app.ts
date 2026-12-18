@@ -7,6 +7,8 @@ import type { AgentRunMessage } from './services/agent-run'
 import { logUnhandledWorkerError } from './services/request-observability'
 
 export type Env = {
+  MARKET?: import('@wyckoff/shared').DailyMarketReader
+  OWNER_USER_ID?: string
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   SUPABASE_SERVICE_ROLE_KEY?: string

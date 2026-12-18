@@ -34,6 +34,19 @@ function createSupabase() {
 }
 
 describe('refreshPortfolioTotalEquity', () => {
+  it('uses database closes only and keeps the previous valuation without configured FX', async () => {
+    const supabase = createSupabase()
+    const fetch = vi.fn()
+    const bar = { date: '2026-12-16', open: 10, high: 10, low: 10, close: 10, volume: 100 }
+    const market = vi.fn(async () => ({ '600519': [bar], '06881.HK': [bar] }))
+    const deps = { supabase: supabase.client as never, fetch, market }
+    expect((await refreshPortfolioTotalEquity(deps, 'u1')).ok).toBe(false)
+    expect(supabase.updates).toHaveLength(0)
+    const result = await refreshPortfolioTotalEquity(deps, 'u1', { cnyRates: { HKD: 0.9 } })
+    expect(result).toMatchObject({ ok: true, totalEquity: 34100 })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('uses TickFlow last_price and converts HKD with the official CNY cross rate', async () => {
     const supabase = createSupabase()
     const fetcher = vi.fn(async (input: string | URL | Request) => {

@@ -10,9 +10,16 @@ from unittest.mock import MagicMock
 import pytest
 
 
+@pytest.fixture
+def upstream_market(monkeypatch):
+    monkeypatch.setenv("WYCKOFF_MARKET_SOURCE", "upstream")
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
     """防止测试通过标准库或 HTTP 客户端发出真实网络请求。"""
+
+    monkeypatch.delenv("WYCKOFF_MARKET_DSN", raising=False)
 
     def _guard(*args, **kwargs):
         raise RuntimeError("Tests must not make real network calls")

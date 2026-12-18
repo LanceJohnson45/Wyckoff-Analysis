@@ -97,7 +97,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
       execute: ({ writer }) => runChatWithResilience({
         writer,
         configs,
-        deps: createToolDeps(supabase, cloudPortfolioEnabled),
+        deps: { ...createToolDeps(supabase, cloudPortfolioEnabled), market: c.env.MARKET },
         userId: auth.userId,
         accessToken: auth.accessToken,
         messages,

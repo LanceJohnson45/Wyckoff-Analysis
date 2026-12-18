@@ -7,6 +7,8 @@ import pytest
 
 import integrations.data_source as ds
 
+pytestmark = pytest.mark.usefixtures("upstream_market")
+
 
 def _sample_cn_hist() -> pd.DataFrame:
     return pd.DataFrame(

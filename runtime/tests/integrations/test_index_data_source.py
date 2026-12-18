@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from integrations import index_data_source
 from integrations.index_data_source import _fetch_index_tushare
+
+pytestmark = pytest.mark.usefixtures("upstream_market")
 
 
 class _FakePro:

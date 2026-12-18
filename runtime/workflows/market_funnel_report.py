@@ -69,11 +69,15 @@ def write_market_funnel_report(path: Path | None, result: dict[str, Any]) -> Non
 
 
 def _overview_block(result: dict[str, Any], metrics: dict[str, Any]) -> list[str]:
+    stats = result.get("fetch_stats") or {}
+    day = stats.get("as_of")
     rows = [
         ("股票池", result.get("universe_symbol_count")),
-        ("实时行情返回", result.get("quote_count")),
+        (f"{day} 收盘行情" if day else "实时行情返回", result.get("quote_count")),
+        *([("缺少当日报价", stats["missing_quotes"]), ("成交额估算", stats["estimated_amount"])] if day else []),
         ("流动性预筛", result.get("selected_count")),
         ("日K可用", result.get("fetched_count")),
+        *([("日K不足或无效", stats["failed"])] if day else []),
         ("基础准入", metrics.get("layer1")),
         ("结构强度", metrics.get("layer2")),
         ("题材共振", metrics.get("layer3")),

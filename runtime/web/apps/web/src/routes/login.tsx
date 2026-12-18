@@ -201,7 +201,7 @@ export function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      if (isRegister) {
+      if (isRegister && import.meta.env.VITE_ALLOW_REGISTRATION === 'true') {
         const { error } = await supabase.auth.signUp({ email, password })
         if (error) throw error
       } else {
@@ -229,7 +229,9 @@ export function LoginPage() {
           <LoginFields email={email} password={password} rememberEmail={rememberEmail} isRegister={isRegister} onEmail={setEmail} onPassword={setPassword} onRememberEmail={setRememberEmail} />
           <LoginSubmit loading={loading} isRegister={isRegister} error={error} />
         </form>
-        <RegisterSwitch isRegister={isRegister} onToggle={() => setIsRegister(!isRegister)} />
+        {import.meta.env.VITE_ALLOW_REGISTRATION === 'true' && (
+          <RegisterSwitch isRegister={isRegister} onToggle={() => setIsRegister(!isRegister)} />
+        )}
       </div>
     </div>
   )

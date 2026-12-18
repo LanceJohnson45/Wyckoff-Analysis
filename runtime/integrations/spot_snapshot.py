@@ -27,6 +27,10 @@ SPOT_SNAPSHOT_LOCK = threading.RLock()
 
 def load_spot_snapshot_map(force_refresh: bool = False) -> dict[str, dict[str, float | None]]:
     global SPOT_SNAPSHOT_TS, SPOT_SNAPSHOT_MAP
+    from integrations import market_pg
+
+    if market_pg.enabled():
+        return {}
     if _spot_cache_valid(force_refresh, time.time()):
         return SPOT_SNAPSHOT_MAP
     with SPOT_SNAPSHOT_LOCK:

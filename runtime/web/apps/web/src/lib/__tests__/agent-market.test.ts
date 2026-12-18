@@ -1,5 +1,19 @@
-import { describe, expect, it } from 'vitest'
-import { normalizeCode } from '@wyckoff/shared'
+import { describe, expect, it, vi } from 'vitest'
+import { fetchKlineForAgentWithQuality, fetchMarketWatchSnapshot, normalizeCode, type ToolDeps } from '@wyckoff/shared'
+
+it('keeps the PG source and dates without consulting user credentials or external data', async () => {
+  const bar = { date: '2026-12-16', open: 10, high: 12, low: 10, close: 11, volume: 100 }
+  const market = vi.fn(async () => ({ 'AAPL.US': [bar] }))
+  const fetch = vi.fn()
+  const deps: ToolDeps = { market, fetch, supabase: {} as never, generateText: vi.fn() as never }
+  const keys = { tickflow: 'unused', tushare: 'unused' }
+  const result = await fetchKlineForAgentWithQuality(deps, 'AAPL.US', keys, 'me')
+  expect(result.quality).toMatchObject({ source: 'postgresql', latestTradingDate: bar.date, isComplete: false })
+  const watch = await fetchMarketWatchSnapshot(deps, 'me', ['AAPL.US'])
+  expect(watch.quotes[0]).toMatchObject({ price: 11, asOf: bar.date })
+  expect((await fetchKlineForAgentWithQuality(deps, 'MISSING.US', keys, 'me')).rows).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
+})
 
 describe('normalizeCode', () => {
   it('pads numeric strings shorter than 6 digits with leading zeros', () => {

@@ -27,7 +27,8 @@ export async function resolveUserId(env: Env, accessToken: string): Promise<stri
   if (!url || !anonKey) throw new Error('Supabase env is missing')
   const supabase = createClient(url, anonKey)
   const { data, error } = await supabase.auth.getUser(accessToken)
-  return error || !data.user ? null : data.user.id
+  if (error || !data.user || (env.OWNER_USER_ID && data.user.id !== env.OWNER_USER_ID)) return null
+  return data.user.id
 }
 
 export const authMiddleware = createMiddleware<{

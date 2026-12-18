@@ -1,14 +1,11 @@
 const CF_BEACON_ID = 'cf-web-analytics'
 const CLARITY_SCRIPT_ID = 'ms-clarity'
-export const DEFAULT_CLARITY_PROJECT_ID = 'y6albpfin1'
-
 export function cloudflareWebAnalyticsToken(): string {
   return String(import.meta.env.VITE_CF_WEB_ANALYTICS_TOKEN || '').trim()
 }
 
 export function clarityProjectId(): string {
-  const configured = String(import.meta.env.VITE_CLARITY_PROJECT_ID || '').trim()
-  return configured || DEFAULT_CLARITY_PROJECT_ID
+  return String(import.meta.env.VITE_CLARITY_PROJECT_ID || '').trim()
 }
 
 export function installCloudflareWebAnalytics(doc?: Document): void {

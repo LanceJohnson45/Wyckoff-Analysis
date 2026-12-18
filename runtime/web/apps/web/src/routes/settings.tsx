@@ -17,6 +17,7 @@ interface ProviderConfig {
 type SettingsTab = 'capability' | 'sources' | 'model' | 'notifications' | 'account'
 type SettingsRow = Record<string, unknown>
 type CustomProviderInfo = Record<string, string>
+const databaseMarket = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
 type TestTarget = 'model' | 'dataSource'
 type ConnectivityResult = { ok: boolean; message: string }
 type ConnectivityState = Record<TestTarget, ConnectivityResult | null>
@@ -67,7 +68,7 @@ export function SettingsPage() {
                 testing={connectivity.testing}
                 testResults={connectivity.testResults}
                 canTestModel={Boolean(form.activeModelConfig?.api_key && form.activeModelConfig?.model)}
-                canTestDataSource={Boolean(form.tickflowKey.trim())}
+                canTestDataSource={databaseMarket || Boolean(form.tickflowKey.trim())}
                 onTestModel={connectivity.handleModelTest}
                 onTestDataSource={connectivity.handleDataSourceTest}
               />
@@ -313,6 +314,7 @@ function useConnectivityTests(args: {
   }, [activeModelConfig, chatProvider, runConnectivityTest, showToast, t])
 
   const handleDataSourceTest = useCallback(async () => {
+    if (databaseMarket) return runConnectivityTest('dataSource', '/api/settings/test-data-source', {})
     if (!tickflowKey.trim()) {
       showToast(t('settings.testDataSourceMissing'), 'error')
       return
@@ -468,8 +470,8 @@ function ConnectivityActions(props: {
         onClick={props.onTestModel}
       />
       <ConnectivityButton
-        label={t('settings.testDataSource')}
-        hint={t('settings.testDataSourceHint')}
+        label={databaseMarket ? 'PostgreSQL' : t('settings.testDataSource')}
+        hint={t(databaseMarket ? 'settings.pgDaily' : 'settings.testDataSourceHint')}
         runningLabel={t('settings.testing')}
         running={props.testing.dataSource}
         disabled={!props.canTestDataSource}
@@ -534,6 +536,7 @@ function CapabilityRow({ row }: { row: ReturnType<typeof buildSettingsCapability
 
 function SourcesPanel({ tickflowKey, setTickflowKey }: { tickflowKey: string; setTickflowKey: (value: string) => void }) {
   const { t } = usePreferences()
+  if (databaseMarket) return <p className="glass-panel rounded-2xl p-5 text-sm">{t('settings.pgDaily')}</p>
   return (
     <section className="space-y-4">
       <PromoPanel icon={<Database size={15} />} title={t('settings.dataSources')} body={t('settings.tickflowPromo')} href="https://tickflow.org/auth/register?ref=5N4NKTCPL4" tone="emerald" />
@@ -796,7 +799,7 @@ function buildSettingsPayload(args: {
     anthropic_model: args.configs.anthropic?.model || PROVIDER_DEFAULT_MODELS.anthropic,
     anthropic_base_url: args.configs.anthropic?.base_url || PROVIDER_BASE_URLS.anthropic,
     custom_providers: buildCustomProviders(args.configs),
-    tickflow_api_key: args.tickflowKey,
+    ...(databaseMarket ? {} : { tickflow_api_key: args.tickflowKey }),
     feishu_webhook: args.feishuWebhook,
     wecom_webhook: args.wecomWebhook,
     dingtalk_webhook: args.dingtalkWebhook,

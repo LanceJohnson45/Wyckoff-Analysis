@@ -23,6 +23,7 @@ function agentServiceDeps(env: Env, userId: string, accessToken: string) {
   return {
     isMember: () => isActivePlanetMember(supabase(), userId),
     loadCredentials: async () => {
+      if (env.MARKET) return { tickflow_api_key: '', tushare_token: '' }
       const { data } = await supabase()
         .from('user_settings')
         .select('tickflow_api_key, tushare_token')

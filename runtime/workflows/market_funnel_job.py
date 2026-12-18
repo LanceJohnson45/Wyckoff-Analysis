@@ -27,6 +27,7 @@ from core.wyckoff_engine import (
     layer3_sector_resonance,
     layer4_triggers,
 )
+from integrations import market_pg
 from integrations.tickflow_client import TickFlowClient
 from integrations.tickflow_notice import TICKFLOW_UPGRADE_URL
 from workflows.hk_risk_gate import apply_hk_risk_gate
@@ -460,7 +461,6 @@ def run_market_funnel(
     client: TickFlowClient | None = None,
 ) -> dict[str, Any]:
     runtime = runtime_config_from_env(market, output)
-    tf = client or _require_tickflow_client()
     universe_symbols = load_market_symbols(runtime.symbol_path)
     print(
         f"[market-funnel] start market={runtime.spec.key} universe={runtime.spec.universe} "
@@ -469,7 +469,13 @@ def run_market_funnel(
         f"kline_batch={runtime.kline_batch_size} "
         f"symbol_file={runtime.symbol_path}"
     )
-    quotes, ranked, bench_df, bench_symbol, df_map, fetch_stats = fetch_market_inputs(tf, universe_symbols, runtime)
+    if client is None and market_pg.enabled():
+        from workflows.market_funnel_pg import fetch_pg_inputs
+
+        inputs = fetch_pg_inputs(universe_symbols, runtime)
+    else:
+        inputs = fetch_market_inputs(client or _require_tickflow_client(), universe_symbols, runtime)
+    quotes, ranked, bench_df, bench_symbol, df_map, fetch_stats = inputs
     symbols = [str(item["symbol"]) for item in ranked]
     report_path = market_funnel_report_path(runtime.output_path)
     metrics, candidates = run_funnel_for_ranked(ranked, df_map, runtime, bench_df, bench_symbol)

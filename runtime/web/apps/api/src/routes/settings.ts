@@ -60,6 +60,12 @@ settingsRoutes.post('/test-model', async (c) => {
 })
 
 settingsRoutes.post('/test-data-source', async (c) => {
+  if (c.env.MARKET) {
+    const bars = await c.env.MARKET(['SPY.US'], 1, true)
+    const asOf = bars['SPY.US']?.[0]?.date
+    if (!asOf) return c.json({ ok: false, error: '行情库缺少 SPY 基准日线' }, 503)
+    return c.json({ ok: true, source: 'postgresql', asOf, message: `行情库可用，SPY 截至 ${asOf}` })
+  }
   const body = await c.req.json().catch(() => null)
   const parsed = DATA_SOURCE_TEST_SCHEMA.safeParse(body)
   if (!parsed.success) return c.json({ ok: false, error: 'TickFlow API Key 不能为空' }, 400)

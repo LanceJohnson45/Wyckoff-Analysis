@@ -2,6 +2,8 @@
 
 # Wyckoff Trading Agent
 
+`wxjer` 根目录负责已有的数据采集与定时任务。新版应用见 [runtime/](runtime/README.md)，从该目录启动以隔离同名 Python 模块。`main` 跟踪上游，后续同步新版应用使用 `git subtree merge --prefix=runtime main`，保留根目录采集逻辑。
+
 **A 股威科夫量价分析智能体 — 你说人话，他读盘面**
 
 [![PyPI](https://img.shields.io/pypi/v/youngcan-wyckoff-analysis?color=blue)](https://pypi.org/project/youngcan-wyckoff-analysis/)

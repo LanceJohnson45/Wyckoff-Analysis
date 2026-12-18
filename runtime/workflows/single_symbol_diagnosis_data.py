@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from core.wyckoff_engine import normalize_hist_from_fetch
+from integrations import market_pg
 from integrations.data_source import fetch_stock_hist
 from integrations.fetch_a_share_csv import get_stocks_by_board
 from integrations.index_data_source import fetch_index_hist
@@ -29,7 +30,7 @@ class SingleSymbolContextData:
 
 def fetch_symbol_history(spec: Any, start: date, end: date, trading_days: int) -> pd.DataFrame:
     fetch_start = start - timedelta(days=max(trading_days * 3, 760))
-    if spec.market == "cn":
+    if spec.market == "cn" or market_pg.enabled():
         raw = fetch_stock_hist(spec.symbol, fetch_start, end, adjust="qfq")
     else:
         raw = _fetch_tickflow_daily(spec.symbol, fetch_start, end, trading_days)
@@ -47,6 +48,9 @@ def load_symbol_context(
     if spec.market != "cn":
         return SingleSymbolContextData(name_map, {}, {}, None)
     logger = log or (lambda _msg: None)
+    if market_pg.enabled():
+        logger("[diagnosis] 行情库未提供市值和行业映射")
+        return SingleSymbolContextData(name_map, {}, {}, _safe_fetch_benchmark(start, end, hist, logger))
     return SingleSymbolContextData(
         name_map,
         _safe_fetch_market_cap_map(logger),
@@ -65,6 +69,9 @@ def load_rps_universe_histories(
     if spec.market != "cn":
         return {}
     logger = log or (lambda _msg: None)
+    if market_pg.enabled():
+        logger("[diagnosis] 行情库未提供历史全市场股票池，跳过全市场 RPS")
+        return {}
     symbols = _rps_symbols(spec)
     if not symbols:
         return {}

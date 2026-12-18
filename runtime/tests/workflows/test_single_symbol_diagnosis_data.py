@@ -45,7 +45,7 @@ def test_load_symbol_context_returns_light_context_for_non_cn(monkeypatch):
     assert context.bench_df is None
 
 
-def test_load_rps_universe_histories_normalizes_tickflow_batches(monkeypatch):
+def test_load_rps_universe_histories_normalizes_tickflow_batches(monkeypatch, upstream_market):
     raw = pd.DataFrame(
         {
             "date": pd.date_range("2026-01-01", periods=3, freq="D").strftime("%Y-%m-%d"),
