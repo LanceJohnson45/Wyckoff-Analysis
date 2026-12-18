@@ -32,6 +32,7 @@ from core.stock_cache import load_cached_dates, normalize_hist_df, upsert_cache_
 from integrations.data_source import _fetch_stock_yfinance
 from integrations.postgres_base import connect_postgres, postgres_enabled
 from integrations.us_sp500_universe import get_sp500_constituents
+from scripts.market_disk_guard import DiskGuard
 from utils.trading_clock import resolve_end_calendar_day_for_market
 
 
@@ -453,6 +454,7 @@ def _run_batch_backfill(
     jitter_seconds: float,
     progress_every: int,
     yf_threads: int | bool = DEFAULT_YF_THREADS,
+    guard: DiskGuard | None = None,
 ) -> dict[str, object]:
     stats: dict[str, object] = {
         "symbols_total": len(symbols),
@@ -481,6 +483,8 @@ def _run_batch_backfill(
         last_scanned = scanned
         if not chunk:
             continue
+        if guard:
+            guard.check(backfill=True)
         batch_no += 1
         batch_symbols = [str(item["symbol"]) for item in chunk]
         _log(f"batch {batch_no}: downloading {len(batch_symbols)} symbols scanned={scanned}/{len(symbols)} cache_ready={cache_ready} need_update={need_update}")
@@ -583,6 +587,9 @@ def backfill_symbol(
 
 def run_backfill(args: argparse.Namespace) -> int:
     """补齐指定窗口，部分股票未覆盖时返回非零。"""
+    guard = DiskGuard() if os.getenv("MARKET_DISK_GUARD") == "1" else None
+    if guard:
+        guard.check(backfill=True)
     start_day, end_day, expected_dates = _resolve_target_window(
         start_date=args.start_date,
         end_date=args.end_date,
@@ -615,12 +622,15 @@ def run_backfill(args: argparse.Namespace) -> int:
             jitter_seconds=float(args.jitter_seconds),
             progress_every=max(int(args.progress_every), 1),
             yf_threads=max(int(args.yf_threads), 0),
+            guard=guard,
         )
         stats.update(batch_stats)
         stats["expected_trade_dates"] = len(expected_dates)
         _log(f"us yfinance backfill done {json.dumps(stats, ensure_ascii=False)}")
         return 1 if stats["symbols_failed"] else 0
     for idx, symbol in enumerate(symbols, start=1):
+        if guard:
+            guard.check(backfill=True)
         try:
             result = backfill_symbol(
                 symbol=symbol,

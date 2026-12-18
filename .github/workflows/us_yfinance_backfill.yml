@@ -16,6 +16,9 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
   group: us-yfinance-backfill-${{ github.ref }}
   cancel-in-progress: false
@@ -74,6 +77,9 @@ jobs:
 
       - name: Backfill one-year US history
         env:
+          MARKET_DISK_GUARD: "1"
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          PGCONNECT_TIMEOUT: "10"
           INPUT_START_DATE: ${{ github.event.inputs.start_date }}
           INPUT_END_DATE: ${{ github.event.inputs.end_date }}
           INPUT_LIMIT: ${{ github.event.inputs.limit }}

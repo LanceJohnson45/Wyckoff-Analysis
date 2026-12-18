@@ -12,12 +12,46 @@ on:
         required: false
         type: string
 
+      check_space_only:
+        description: "Check data volume only, without market updates or notifications"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
 concurrency:
-  group: daily-job-us-${{ github.ref }}
+  group: ${{ inputs.check_space_only && 'disk-check-us' || 'daily-job-us' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  storage:
+    if: inputs.check_space_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install 'psycopg[binary]==3.3.6' 'structlog==25.5.0'
+      - name: Read database volume sample
+        env:
+          PG_HOST: ${{ secrets.PG_HOST }}
+          PG_PORT: ${{ secrets.PG_PORT }}
+          PG_DATABASE: ${{ secrets.PG_DATABASE }}
+          PG_USER: ${{ secrets.PG_USER }}
+          PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
+          PG_SSLMODE: ${{ secrets.PG_SSLMODE }}
+          PG_DSN: ${{ secrets.PG_DSN }}
+          PGCONNECT_TIMEOUT: "10"
+          PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=10000"
+        run: python -m scripts.market_disk_guard --read-only
+
   run:
+    if: ${{ !inputs.check_space_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -81,6 +115,14 @@ jobs:
       - name: Verify PostgreSQL target
         run: |
           uv run --frozen --no-dev python -c "from integrations.postgres_base import postgres_configured; raise SystemExit(0 if postgres_configured() else 'PG连接配置缺失，请配置同一本机同步使用的数据库；不会回退到Supabase')"
+
+      - name: Check database volume without blocking daily updates
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          PGCONNECT_TIMEOUT: "10"
+        run: uv run --frozen --no-dev python -m scripts.market_disk_guard
 
       - name: Prepare logs dir
         run: mkdir -p logs
