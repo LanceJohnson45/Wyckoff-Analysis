@@ -22,6 +22,14 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每小时第 05、35 分钟只读核对美股表的最新日期和最大 `update_time`。报告缺失或修订标记变化时才运行筛选，在读取行情的同一事务内记录标记。日更独立执行，筛选不触发采集。补齐后可用 `systemctl start wyckoff-us-funnel` 提前检查。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
 
+### A 股收盘筛选
+
+A 股与美股共用同一条筛选管线，只把市场换成 `cn`：`Environment=WYCKOFF_SCREEN_MARKET=cn` 时 `python -m workflows.market_funnel_pg` 调用 `run_market_funnel("cn")`，产出 `/var/lib/wyckoff-screen/cn_result.json`、`cn-YYYY-MM-DD.json` 归档和 `cn_report.md`。安装 `wyckoff-cn-funnel.service`、`wyckoff-cn-funnel.timer` 后启用即可，修订标记取 `stock_hist_cache` 中 6 位代码的最大日期与最大 `updated_at`，因此只在 A 股采集落库后重跑。
+
+A 股不维护静态池文件：标的从行情库当天的 6 位代码里取（约 5,600 只），按当日成交额截断到 3,200 只再进入漏斗。名称来自 `data/market_universes/cn_names.json`（由采集器的 `stock_list_cache.json` 生成），缺失时回退成代码本身。参数走生产 A 股口径：主板/创业板/北交所准入、日均额 4000 万、价格门 2 元、25 亿市值门槛（行情库无市值快照时自动跳过）。行业映射依赖 Tushare，未配置时 `sector_coverage` 为 0，L3 退化为直通，报告中须据实说明。
+
+该单元默认 `MarketMax=1800M`、`MARKET_FUNNEL_MAX_SYMBOLS=3200`，单次约一分钟。`GET /api/market/cn-screen` 与 `GET /api/market/review?market=cn` 与美股同构；读盘室的筛选面板和 `/tracking`、`/attribution` 页按市场切换，默认 A 股。
+
 ### 个人站的模型设置
 
 在 `/settings#model` 填写默认供应商的密钥、模型 ID 和可信公网 HTTPS 基址。OpenAI 兼容接口填到版本路径，例如 `https://models.example.org/v1`，服务端拼接 `/chat/completions`。Anthropic 兼容接口可填到 `/v1`，服务端补齐 `/v1/messages`。仅接受公网域名和标准 HTTPS 端口，拒绝地址中的账号、密码、查询参数、片段、私网解析和重定向。域名无需预先登记。请先核对地址，模型测试会将所选密钥发送给该服务并可能计费。订阅的可用范围以供应商规定为准。

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { env } from 'node:process'
 import { app, type Env } from './index'
 import { createMarketReader } from './services/market-reader'
-import { marketRoutes } from './routes/market'
+import { marketRoutes, readPatternReview, readScreenReport } from './routes/market'
 import { publicModelFetch } from './services/public-model-fetch'
 import { reportRoutes } from './routes/model-report'
 
@@ -18,6 +18,8 @@ if (!dsn) throw new Error('缺少只读行情连接配置')
 const market = createMarketReader(dsn)
 const bindings: Env = {
   MARKET: market,
+  SCREEN_REPORT: readScreenReport,
+  PATTERN_REVIEW: (m) => readPatternReview(m, market),
   MODEL_FETCH: publicModelFetch,
   OWNER_USER_ID: env.OWNER_USER_ID?.trim(),
   SUPABASE_URL: env.SUPABASE_URL,

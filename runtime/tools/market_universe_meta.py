@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from utils.package_resources import market_universe_path
+from utils.package_resources import market_universe_path, runtime_resource
 
 META_FILES = {
     "us": "us_meta.json",
@@ -15,6 +15,8 @@ META_FILES = {
     "etf_cn": "etf_cn_meta.json",
 }
 ALIASES_FILE = "aliases.json"
+# A 股没有手工维护的 meta 文件：名称直接复用采集器的全市场股票列表缓存。
+CN_NAME_CACHE = "data/stock_list_cache.json"
 
 
 def _read_meta(path: Path) -> list[dict[str, Any]]:
@@ -35,10 +37,48 @@ def _code_from_symbol(symbol: str) -> str:
 def load_all_market_meta() -> dict[str, list[dict[str, Any]]]:
     """Load all generated market metadata files."""
     aliases = _load_aliases_by_symbol(market_universe_path(ALIASES_FILE).parent)
-    return {
+    meta = {
         market: _merge_aliases(_read_meta(market_universe_path(filename)), aliases, market)
         for market, filename in META_FILES.items()
     }
+    meta["cn"] = _load_cn_name_rows()
+    return meta
+
+
+def _load_cn_name_rows() -> list[dict[str, Any]]:
+    """A 股代码到名称；优先用生成的 cn_names.json，其次回退到采集器缓存。"""
+    for path in (market_universe_path("cn_names.json"), _cn_cache_path()):
+        table = _read_name_table(path)
+        rows = (
+            table
+            if isinstance(table, list)
+            else ([{"code": code, "name": name} for code, name in table.items()] if isinstance(table, dict) else [])
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            code = str(row.get("code", "") or "").strip().upper()
+            name = str(row.get("name", "") or "").strip()
+            if code and name:
+                out.append({"code": code, "symbol": code, "name": name, "market": "cn"})
+        if out:
+            return out
+    return []
+
+
+def _cn_cache_path() -> Path:
+    for candidate in (runtime_resource(CN_NAME_CACHE), Path.cwd() / CN_NAME_CACHE):
+        if candidate.is_file():
+            return candidate
+    return runtime_resource(CN_NAME_CACHE)
+
+
+def _read_name_table(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 def _load_aliases_by_symbol(base_dir: Path) -> dict[str, dict[str, Any]]:

@@ -14,6 +14,8 @@ import {
 } from './agent-market'
 import { buildValuePrompt, buildValueScore } from './agent-value'
 import { resolveExecutionGate } from './market-regime-gate'
+import type { ScreenMarket, ScreenReportPayload } from './us-screen'
+import { formatFunnelReviewDigest, type PatternReviewPayload } from './pattern-review'
 import { checkPriceBasis, formatPriceBasisNote } from './price-basis'
 import {
   attributionFormalDynamicLabel,
@@ -64,6 +66,13 @@ export interface DailyMarketReader {
 
 export interface ToolDeps {
   market?: DailyMarketReader
+  /**
+   * 个人站才有的本地收盘筛选报告读取器（/var/lib/wyckoff-screen）。
+   * 公共 Worker 没有这份文件，于是保留读 recommendation_tracking 的旧路径。
+   */
+  screenReport?: (market: ScreenMarket) => Promise<ScreenReportPayload | null>
+  /** 个人站的复盘读数：报告 + 行情库算出的 T+N 表现，替代读不到的推荐表。 */
+  patternReview?: (market: ScreenMarket) => Promise<PatternReviewPayload | null>
   /** 服务端懒加载基本面（美股 SEC EDGAR / A 股东财 F10，带数据库缓存）。 */
   fundamentals?: (code: string) => Promise<ValueSnapshot>
   supabase: SupabaseClient
@@ -914,7 +923,13 @@ const NEWS_SENTIMENT_LABEL: Record<NewsSentiment, string> = {
   unknown: '中性',
 }
 
-export async function execQueryRecommendations(deps: ToolDeps, limit: number): Promise<string> {
+export async function execQueryRecommendations(deps: ToolDeps, limit: number, market: ScreenMarket = 'cn'): Promise<string> {
+  // 个人站有本地收盘筛选报告：直接按报告 + 行情库算，不依赖推荐表。
+  if (deps.patternReview) {
+    const review = await deps.patternReview(market).catch((): PatternReviewPayload | null => null)
+    if (review) return formatFunnelReviewDigest(market, review, limit)
+    return `${market === 'cn' ? 'A股' : '美股'}收盘筛选报告暂不可用，无法复盘。`
+  }
   const [recommendations, signals] = await Promise.all([
     fetchRecommendationReviewRows(deps, limit),
     fetchSignalPendingReviewRows(deps, limit),
@@ -1462,6 +1477,7 @@ export interface ScreenResult {
   date: string
   stocks: ScreenStockItem[]
   meta: { ai_count: number }
+  market?: ScreenMarket
   strategy_policy?: ScreenStrategyPolicy | null
   /** 读不到的原因（如会员专属）；只在结果为空且原因明确时出现。 */
   notice?: string
@@ -1479,18 +1495,56 @@ export const SCREEN_RESULT_OUTPUT_SCHEMA = z.object({
     entry_type: z.string().nullable(),
   })),
   meta: z.object({ ai_count: z.number() }),
+  market: z.enum(['cn', 'us']).optional(),
   strategy_policy: STRATEGY_POLICY_OUTPUT_SCHEMA.nullable().optional(),
   notice: z.string().optional(),
 })
 
-export async function execScreenStocks(deps: ToolDeps): Promise<ScreenResult> {
-  const { data } = await deps.supabase
+/** 把本地筛选报告映射成读盘室卡片需要的形状；报告校验不通过时返回 null。 */
+export function screenResultFromReport(market: ScreenMarket, report: ScreenReportPayload | null): ScreenResult | null {
+  if (!report || report.market !== market) return null
+  const rows = Array.isArray(report.top_candidates) ? report.top_candidates : []
+  return {
+    market,
+    date: String(report.fetch_stats?.as_of ?? ''),
+    stocks: rows
+      .map((row): ScreenStockItem | null => {
+        const code = String(row.symbol ?? '').trim()
+        if (!code) return null
+        const triggers = Array.isArray(row.triggers) ? row.triggers.filter(Boolean) : []
+        const rawTriggers = Array.isArray(row.raw_triggers) ? row.raw_triggers.filter(Boolean) : []
+        return {
+          code,
+          name: String(row.name ?? code),
+          funnel_score: typeof (row.priority_score ?? row.score) === 'number' ? Number(row.priority_score ?? row.score) : null,
+          change_pct: null,
+          candidate_lane: rawTriggers[0] ?? null,
+          candidate_label: triggers[0] ?? null,
+          entry_type: row.entry_quality_tag ?? null,
+        }
+      })
+      .filter((row): row is ScreenStockItem => row !== null),
+    meta: { ai_count: rows.length },
+  }
+}
+
+export async function execScreenStocks(deps: ToolDeps, market: ScreenMarket = 'us'): Promise<ScreenResult> {
+  if (deps.screenReport) {
+    const report = await deps.screenReport(market).catch((): ScreenReportPayload | null => null)
+    const mapped = screenResultFromReport(market, report)
+    if (mapped) return mapped
+    return { market, date: '', stocks: [], meta: { ai_count: 0 }, notice: `${market === 'cn' ? 'A股' : '美股'}收盘筛选报告暂不可用。` }
+  }
+
+  // 公共 Worker 仍读推荐表：这里把 error 透出去，不能再把「表没了」演成「今天没票」。
+  const { data, error } = await deps.supabase
     .from('recommendation_tracking')
     .select('code, name, recommend_date, funnel_score, change_pct, is_ai_recommended, candidate_lane, entry_type')
     .eq('is_ai_recommended', true)
     .order('recommend_date', { ascending: false })
     .limit(30)
 
+  if (error) return { date: '', stocks: [], meta: { ai_count: 0 }, notice: `漏斗选股结果读取失败：${error.message}` }
   if (!data || data.length === 0) {
     const notice = deps.isPlanetMember === false ? membershipRequiredText('漏斗选股结果') : undefined
     return { date: '', stocks: [], meta: { ai_count: 0 }, ...(notice ? { notice } : {}) }

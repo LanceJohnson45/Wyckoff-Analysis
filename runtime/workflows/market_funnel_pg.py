@@ -59,13 +59,49 @@ def _us_revision(conn: psycopg.Connection, end: date) -> str:
     return f"{latest}/{changed.isoformat()}"
 
 
-def us_screen_due(report: Path) -> bool:
+def _cn_revision(conn: psycopg.Connection, end: date) -> str:
+    # A 股只认 6 位代码，INDEX:CN: 基准和中概等其它前缀不参与修订判断。
+    latest, changed = conn.execute(
+        "SELECT max(date), max(updated_at) FROM public.stock_hist_cache "
+        "WHERE symbol ~ '^[0-9]{6}$' AND adjust = 'qfq' AND date <= %s",
+        (end,),
+    ).fetchone()
+    if latest is None or changed is None:
+        raise RuntimeError("A 股行情缺少日期或修订时间")
+    return f"{latest}/{changed.isoformat()}"
+
+
+def _revision(conn: psycopg.Connection, market: str, end: date) -> str:
+    return _cn_revision(conn, end) if market == "cn" else _us_revision(conn, end)
+
+
+def cn_universe() -> list[str]:
+    """A 股标的池：直接从行情库取，避开需要人工维护的静态文件。"""
+    with market_pg.snapshot() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT symbol FROM public.stock_hist_cache "
+            "WHERE symbol ~ '^[0-9]{6}$' AND adjust = 'qfq' ORDER BY symbol"
+        ).fetchall()
+    symbols = [str(row[0]) for row in rows if row and row[0]]
+    if not symbols:
+        raise RuntimeError("行情库里没有 A 股标的")
+    return symbols
+
+
+def screen_due(report: Path, market: str = "us") -> bool:
     try:
         previous = json.loads(report.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return True
     with market_pg.snapshot() as conn:
-        return previous.get("fetch_stats", {}).get("us_revision") != _us_revision(conn, resolve_end_calendar_day())
+        return previous.get("fetch_stats", {}).get(f"{market}_revision") != _revision(
+            conn, market, resolve_end_calendar_day()
+        )
+
+
+# 兼容旧调用点：美股是默认市场。
+def us_screen_due(report: Path) -> bool:
+    return screen_due(report, "us")
 
 
 def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
@@ -79,8 +115,8 @@ def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
         client = DailySnapshot(conn, runtime.spec.key, as_of)
         batch = replace(runtime, quote_batch_sleep=0, kline_batch_sleep=0)
         quotes, ranked, bench, symbol, bars, stats = fetch_market_inputs(client, symbols, batch)
-        if runtime.spec.key == "us":
-            stats["us_revision"] = _us_revision(conn, end)
+        if runtime.spec.key in ("us", "cn"):
+            stats[f"{runtime.spec.key}_revision"] = _revision(conn, runtime.spec.key, end)
     if bench is None or not bars:
         raise RuntimeError(
             f"{as_of} 行情不足，报价 {len(quotes)}/{len(keys)}，有效日线 {len(bars)}，基准 {symbol or '缺失'}"
@@ -91,17 +127,18 @@ def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
     return quotes, ranked, bench, symbol, bars, stats
 
 
-def refresh_us_screen(directory: Path) -> None:
+def refresh_screen(market: str, directory: Path) -> None:
     from workflows.market_funnel_job import run_market_funnel
 
-    report = directory / "us_result.json"
-    if not us_screen_due(report):
-        print("[market-funnel] US data unchanged, keeping previous report")
+    label = market.upper()
+    report = directory / f"{market}_result.json"
+    if not screen_due(report, market):
+        print(f"[market-funnel] {label} data unchanged, keeping previous report")
         return
     output = directory / "next.json"
-    result = run_market_funnel("us", output=str(output))
+    result = run_market_funnel(market, output=str(output))
     if not result.get("ok"):
-        raise RuntimeError("美股筛选失败，保留原报告")
+        raise RuntimeError(f"{label} 筛选失败，保留原报告")
     try:
         previous = json.loads(report.read_text(encoding="utf-8"))
         previous_date = date.fromisoformat(previous["fetch_stats"]["as_of"])
@@ -112,9 +149,13 @@ def refresh_us_screen(directory: Path) -> None:
         archived = directory / "previous.json"
         archived.unlink(missing_ok=True)
         archived.hardlink_to(report)
-        archived.replace(directory / f"us-{previous_date.isoformat()}.json")
-    output.with_suffix(".md").replace(directory / "us_report.md")
+        archived.replace(directory / f"{market}-{previous_date.isoformat()}.json")
+    output.with_suffix(".md").replace(directory / f"{market}_report.md")
     output.replace(report)
+
+
+def refresh_us_screen(directory: Path) -> None:
+    refresh_screen("us", directory)
 
 
 if __name__ == "__main__":
@@ -122,4 +163,4 @@ if __name__ == "__main__":
 
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "wyckoff-market.dsn"
     os.environ["WYCKOFF_MARKET_DSN"] = credentials.read_text(encoding="utf-8").strip()
-    refresh_us_screen(Path(os.environ["STATE_DIRECTORY"]))
+    refresh_screen(os.getenv("WYCKOFF_SCREEN_MARKET", "us").strip().lower(), Path(os.environ["STATE_DIRECTORY"]))

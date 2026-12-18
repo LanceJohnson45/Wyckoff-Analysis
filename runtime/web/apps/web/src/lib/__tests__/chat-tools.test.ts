@@ -359,6 +359,37 @@ describe('execQueryRecommendations', () => {
     expect(result).toContain('已确认信号')
     expect(result).toContain('信号日20260630')
   })
+
+  it('reads the local funnel report when the deployment provides one', async () => {
+    const deps = {
+      ...createMockDeps({ recommendation_tracking: [] }),
+      patternReview: async () => ({
+        asOf: '2026-12-18', through: '2026-12-25', sessions: 5, benchmark: '000300.SH',
+        rows: [
+          { symbol: '000881', name: '中广核技', triggers: ['Spring（终极震仓）'], initial: 6.88, last: 7.4 },
+          { symbol: '603933', name: '睿能科技', triggers: ['EVR'], initial: 17.94, last: null },
+        ],
+      }),
+    }
+    const result = await execQueryRecommendations(deps, 10)
+    expect(result).toContain('A股收盘筛选复盘')
+    expect(result).toContain('入选 2026-12-18')
+    expect(result).toContain('T+5')
+    expect(result).toContain('000881 中广核技 | Spring（终极震仓） | 6.88→7.40 | +7.56%')
+    expect(result).toContain('603933 睿能科技')
+    expect(result).toContain('涨跌待定')
+    expect(result).not.toContain('暂无形态复盘记录')
+  })
+
+  it('passes the requested market through to the local review reader', async () => {
+    const seen: string[] = []
+    const deps = {
+      ...createMockDeps({ recommendation_tracking: [] }),
+      patternReview: async (market: 'cn' | 'us') => { seen.push(market); return null },
+    }
+    expect(await execQueryRecommendations(deps, 10, 'us')).toContain('美股收盘筛选报告暂不可用')
+    expect(seen).toEqual(['us'])
+  })
 })
 
 describe('execQueryAttribution', () => {

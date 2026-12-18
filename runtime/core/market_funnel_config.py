@@ -23,7 +23,14 @@ def funnel_config_for_market(market: str, *, trading_days: int = 320, min_avg_am
     funnel_cfg.enable_rs_divergence_channel = True
     funnel_cfg.require_bench_latest_alignment = False
 
-    if market == "us":
+    if market == "cn":
+        # A 股沿用生产漏斗的准入口径：主板/创业板/北交所、日均额 4000 万、价格门 2 元。
+        # 市值门槛保留 25 亿（行情库没有市值快照时 L1 自动跳过，与港美股一致）。
+        funnel_cfg.require_cn_main_or_chinext = True
+        funnel_cfg.min_market_cap_yi = 25.0
+        funnel_cfg.min_avg_amount_wan = min_avg_amount / 10000.0 if min_avg_amount else 4000.0
+        funnel_cfg.l1_min_close_price = 2.0
+    elif market == "us":
         # 恢复收敛前参数：SOS 8%/3.2x，不设低价股闸门（min_avg_amount_wan/RS 过滤
         # 已提供基础流动性把关），全市场含仙股/低价股均纳入候选池观察。
         # l1_min_close_price 的 2.0 默认值来自 A 股口径，会让 $1-2 的低价股在 L1

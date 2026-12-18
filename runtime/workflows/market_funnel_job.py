@@ -185,9 +185,17 @@ def _latest_history_snapshot(df: pd.DataFrame | None) -> tuple[float | None, int
 # step3_entry_quality._liquidity_points 的阈值（1 / 3）按 A 股「亿元人民币」(1e8 CNY) 标定；
 # 将美股美元 (USD ≈ 7.2 CNY) 与港股港币 (HKD ≈ 0.92 CNY) 的成交额折算为等值亿元人民币。
 _CURRENCY_TO_CNY_YI: dict[str, float] = {
+    "cn": 1.0 / 1e8,
     "us": 7.2 / 1e8,
     "hk": 0.92 / 1e8,
 }
+
+
+def _market_currency_key(market: str, symbol: str) -> str:
+    if symbol.upper().endswith(".HK"):
+        return "hk"
+    key = str(market or "").strip().lower()
+    return key if key in _CURRENCY_TO_CNY_YI else "us"
 
 
 def _candidate_rows(
@@ -320,7 +328,7 @@ def _candidate_entry_metrics(
         ),
     )
     grade = str(sb.get("grade") or "none")
-    mkt_key = "hk" if market.lower() == "hk" or symbol.upper().endswith(".HK") else "us"
+    mkt_key = _market_currency_key(market, symbol)
     avg_amt = float(amts.tail(20).mean()) if not amts.empty else 0.0
     return {
         "support_level": round(compute_support_level(work, best_trig), 4),
@@ -454,6 +462,17 @@ def run_funnel_for_ranked(
     return metrics, candidates
 
 
+def _market_universe(runtime: RuntimeConfig) -> list[str]:
+    """标的池：优先静态文件；A 股没有池文件，直接从行情库取当日的全部 6 位代码。"""
+    if runtime.symbol_path.is_file():
+        return load_market_symbols(runtime.symbol_path)
+    if runtime.spec.key == "cn" and market_pg.enabled():
+        from workflows.market_funnel_pg import cn_universe
+
+        return cn_universe()
+    raise FileNotFoundError(f"market symbol file not found: {runtime.symbol_path}")
+
+
 def run_market_funnel(
     market: str,
     *,
@@ -461,7 +480,7 @@ def run_market_funnel(
     client: TickFlowClient | None = None,
 ) -> dict[str, Any]:
     runtime = runtime_config_from_env(market, output)
-    universe_symbols = load_market_symbols(runtime.symbol_path)
+    universe_symbols = _market_universe(runtime)
     print(
         f"[market-funnel] start market={runtime.spec.key} universe={runtime.spec.universe} "
         f"symbols={len(universe_symbols)} max_symbols={runtime.max_symbols} "

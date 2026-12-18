@@ -114,6 +114,8 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
         deps: {
           ...createToolDeps(supabase, cloudPortfolioEnabled),
           market: c.env.MARKET,
+          screenReport: c.env.SCREEN_REPORT,
+          patternReview: c.env.PATTERN_REVIEW,
           fundamentals: (code: string) => getOrFetchFundamentals(supabase, code),
         },
         userId: auth.userId,
@@ -734,7 +736,7 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
     market_overview: tool({ description: '查看当前/最新大盘行情信号。', inputSchema: z.object({}), execute: () => execMarketOverview(deps) }),
     market_history: tool({ description: '回看大盘指数过去N个交易日K线，分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['sse', 'csi300', 'szse', 'chinext']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'sse') }),
     stock_news: tool({ description: 'A股个股近期消息（东方财富），用于核证量价结构判断。两条模型通道都可用，不依赖服务端联网检索。', inputSchema: z.object({ code: z.string(), name: z.string().nullable(), limit: z.number().nullable() }), execute: ({ code, name, limit }) => execStockNews(deps, code, name, limit ?? 12) }),
-    query_recommendations: tool({ description: '查询形态复盘记录。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryRecommendations(deps, limit) }),
+    query_recommendations: tool({ description: '查询形态复盘记录；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ limit: z.number(), market: z.enum(['cn', 'us']).nullable() }), execute: ({ limit, market }) => execQueryRecommendations(deps, limit, market ?? 'cn') }),
     query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryAttribution(deps, limit) }),
   }
 }
@@ -742,7 +744,7 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
 function buildAnalysisTools(deps: ToolDeps, userId: string, config: LLMToolConfig, model: unknown) {
   return {
     analyze_stock: tool({ description: '对单只股票做威科夫深度诊断。', inputSchema: z.object({ code: z.string(), name: z.string().nullable() }), outputSchema: ANALYZE_STOCK_OUTPUT_SCHEMA, execute: ({ code, name }) => execAnalyzeStock(deps, userId, config, model, code, name) }),
-    screen_stocks: tool({ description: '查看最新一期漏斗选股结果。', inputSchema: z.object({}), outputSchema: SCREEN_RESULT_OUTPUT_SCHEMA, execute: () => execScreenStocks(deps) }),
+    screen_stocks: tool({ description: '查看最新一期漏斗选股结果；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ market: z.enum(['cn', 'us']).nullable() }), outputSchema: SCREEN_RESULT_OUTPUT_SCHEMA, execute: ({ market }) => execScreenStocks(deps, market ?? 'cn') }),
     generate_ai_report: tool({ description: '为指定股票生成威科夫深度研报。', inputSchema: z.object({ codes: z.array(z.string()) }), execute: ({ codes }) => execGenerateAiReport(deps, userId, config, model, codes) }),
     generate_strategy_decision: tool({ description: '基于当前持仓和市场状态给出操作建议。', inputSchema: z.object({}), outputSchema: STRATEGY_DECISION_OUTPUT_SCHEMA, execute: () => execStrategyDecision(deps, userId, model) }),
     intraday_analysis: tool({ description: '盘中多周期分析。', inputSchema: z.object({ code: z.string() }), execute: ({ code }) => execIntradayAnalysis(deps, userId, code) }),

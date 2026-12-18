@@ -253,3 +253,44 @@ export function groupTrackingByCode<T extends DedupeTrackingRow>(rows: T[]): Tra
     }
   })
 }
+
+/** 个人站复盘读数：收盘筛选报告 + 行情库算出的 T+N 表现。 */
+export interface PatternReviewPayload {
+  asOf: string
+  through: string | null
+  sessions: number | null
+  benchmark: string
+  rows: Array<{
+    symbol: string
+    name: string
+    triggers?: string[]
+    raw_triggers?: string[]
+    initial: number | null
+    last: number | null
+  }>
+}
+
+export function formatFunnelReviewDigest(
+  market: 'cn' | 'us',
+  review: PatternReviewPayload,
+  limit: number,
+): string {
+  const label = market === 'cn' ? 'A股' : '美股'
+  const rows = review.rows.slice(0, Math.max(limit, 0))
+  const period = review.sessions == null ? 'T+N 待定' : `T+${review.sessions}`
+  const head = `${label}收盘筛选复盘 · 入选 ${review.asOf} · 截至 ${review.through ?? '—'}（${period}）· 基准 ${review.benchmark}`
+  if (rows.length === 0) return `${head}\n当日没有候选。`
+  const lines = rows.map((row) => {
+    const pct = typeof row.initial === 'number' && row.initial > 0 && typeof row.last === 'number'
+      ? (row.last / row.initial - 1) * 100
+      : null
+    const triggers = (row.triggers ?? []).filter(Boolean).join('/')
+    return [
+      `${normalizeCode(row.symbol)} ${row.name}`,
+      triggers || '无触发',
+      `${formatPrice(row.initial)}→${formatPrice(row.last)}`,
+      pct == null ? '涨跌待定' : formatChange(pct),
+    ].join(' | ')
+  })
+  return `${head}\n${PATTERN_REVIEW_SCOPE_NOTE}未满一个持有区间时价格变化为空，不等于无表现。\n\n${lines.join('\n')}`
+}

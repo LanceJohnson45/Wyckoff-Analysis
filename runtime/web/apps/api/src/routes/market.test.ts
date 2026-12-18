@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { marketKey } from '../services/market-reader'
-import { marketRoutes } from './market'
+import { marketRoutes, readPatternReview, readScreenReport } from './market'
+import type { DailyMarketReader } from '@wyckoff/shared'
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ auth: { getUser: async (id: string) => ({ data: { user: { id } } }) } }),
@@ -65,6 +66,58 @@ describe('latest US close screen', () => {
     const projection = await response.json()
     expect(projection).toMatchObject({ fetch_stats: { missing_quotes: 8 }, top_candidates: [{ symbol: 'A.US' }] })
     expect(JSON.stringify(projection)).not.toMatch(/private|score/)
+  })
+})
+
+describe('A 股收盘筛选', () => {
+  const fetchCn = (token: string) => marketRoutes.request('/cn-screen', {
+    headers: { Authorization: `Bearer ${token}` },
+  }, { OWNER_USER_ID: 'owner', SUPABASE_URL: 'https://example.invalid', SUPABASE_ANON_KEY: 'test' })
+
+  const cnReport = (overrides: Record<string, unknown> = {}) => JSON.stringify({
+    ok: true, market: 'cn', universe_symbol_count: 10, quote_count: 9,
+    selected_count: 9, fetched_count: 8, fetch_stats: { as_of: '2026-12-18', source: 'postgresql', missing_quotes: 1 },
+    metrics: { layer1: 5, layer2: 3, layer3: 3, total_hits: 1, benchmark_symbol: '000300.SH', sector_coverage: 0 },
+    top_candidates: [{ symbol: '600519', name: '贵州茅台', triggers: ['SOS'], raw_triggers: ['sos'], priority_score: 88 }],
+    ...overrides,
+  })
+
+  it('serves the CN report and refuses a US report on the CN endpoint', async () => {
+    readReport.mockResolvedValueOnce(cnReport())
+    const response = await fetchCn('owner')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ market: 'cn', top_candidates: [{ symbol: '600519' }] })
+
+    readReport.mockResolvedValueOnce(cnReport({ market: 'us' }))
+    expect((await fetchCn('owner')).status).toBe(503)
+  })
+
+  it('keeps the score for the chat tool while the HTTP projection strips it', async () => {
+    readReport.mockResolvedValueOnce(cnReport())
+    const detail = await readScreenReport('cn')
+    expect(detail?.top_candidates[0]).toMatchObject({ symbol: '600519', priority_score: 88 })
+
+    readReport.mockResolvedValueOnce(cnReport())
+    const projection = await (await fetchCn('owner')).json()
+    expect(JSON.stringify(projection)).not.toContain('priority_score')
+  })
+
+  it('builds the chat review from the report and the CN bars', async () => {
+    const bars = vi.fn(async (symbols: string[]) => Object.fromEntries(symbols.map(symbol => [symbol, [
+      { date: '2026-12-16', open: 10, high: 10, low: 10, close: 10, volume: 1 },
+      { date: '2026-12-17', open: 11, high: 11, low: 11, close: 11, volume: 1 },
+      { date: '2026-12-18', open: 12, high: 12, low: 12, close: 12, volume: 1 },
+    ]]))) as unknown as DailyMarketReader
+    readReport.mockResolvedValueOnce(cnReport({
+      fetch_stats: { as_of: '2026-12-16', source: 'postgresql', missing_quotes: 0 },
+      metrics: { layer1: 1, layer2: 1, layer3: 1, total_hits: 1, benchmark_symbol: '000300.SH', sector_coverage: 0 },
+      top_candidates: [{ symbol: '600519', name: '贵州茅台', triggers: ['SOS'], raw_triggers: ['sos'] }],
+    }))
+
+    const review = await readPatternReview('cn', bars)
+
+    expect(review).toMatchObject({ asOf: '2026-12-16', through: '2026-12-18', sessions: 2, benchmark: '000300.SH' })
+    expect(review?.rows[0]).toMatchObject({ symbol: '600519', initial: 10, last: 12 })
   })
 })
 
