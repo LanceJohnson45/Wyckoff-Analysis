@@ -30,6 +30,7 @@ from core.wyckoff_engine import (
 from integrations import market_pg
 from integrations.tickflow_client import TickFlowClient
 from integrations.tickflow_notice import TICKFLOW_UPGRADE_URL
+from tools.market_universe_meta import load_cn_sector_map
 from workflows.hk_risk_gate import apply_hk_risk_gate
 from workflows.market_funnel_data import fetch_market_inputs, load_market_symbols
 from workflows.market_funnel_report import (
@@ -351,6 +352,21 @@ def _candidate_entry_metrics(
     }
 
 
+def _sector_map_for_market(runtime: RuntimeConfig, ranked: list[dict[str, Any]]) -> dict[str, str]:
+    """行情库只读，报价行没有行业字段；A 股靠月度维护的东财快照补上 L3 需要的行业。"""
+    from_quotes = _sector_map_from_ranked(ranked)
+    if runtime.spec.key != "cn":
+        return from_quotes
+    static = load_cn_sector_map()
+    if not static:
+        print("[market-funnel] A股行业映射快照缺失，L3 行业共振退化为直通（跑一次 cn_sector_map_sync）")
+        return from_quotes
+    # 报价行自带的行业优先：快照是月度的，理论上不与当日冲突，但按当日数据算更稳。
+    merged = dict(static)
+    merged.update(from_quotes)
+    return merged
+
+
 def _sector_map_from_ranked(ranked: list[dict[str, Any]]) -> dict[str, str]:
     return {
         str(item.get("symbol")): str(item.get("sector")).strip()
@@ -428,7 +444,7 @@ def run_funnel_for_ranked(
     if runtime.spec.key == "hk":
         fetched_symbols, hk_risk_blocked = apply_hk_risk_gate(fetched_symbols, df_map)
     name_map = {str(item["symbol"]): str(item["name"]) for item in ranked}
-    sector_map = _sector_map_from_ranked(ranked)
+    sector_map = _sector_map_for_market(runtime, ranked)
     print(f"[market-funnel] {runtime.spec.label} 漏斗筛选 L1~L4 symbols={len(fetched_symbols)}")
     triggers, metrics = (
         _run_layers(

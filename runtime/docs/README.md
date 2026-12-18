@@ -26,7 +26,9 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 A 股与美股共用同一条筛选管线，只把市场换成 `cn`：`Environment=WYCKOFF_SCREEN_MARKET=cn` 时 `python -m workflows.market_funnel_pg` 调用 `run_market_funnel("cn")`，产出 `/var/lib/wyckoff-screen/cn_result.json`、`cn-YYYY-MM-DD.json` 归档和 `cn_report.md`。安装 `wyckoff-cn-funnel.service`、`wyckoff-cn-funnel.timer` 后启用即可，修订标记取 `stock_hist_cache` 中 6 位代码的最大日期与最大 `updated_at`，因此只在 A 股采集落库后重跑。
 
-A 股不维护静态池文件：标的从行情库当天的 6 位代码里取（约 5,600 只），按当日成交额截断到 3,200 只再进入漏斗。名称来自 `data/market_universes/cn_names.json`（由采集器的 `stock_list_cache.json` 生成），缺失时回退成代码本身。参数走生产 A 股口径：主板/创业板/北交所准入、日均额 4000 万、价格门 2 元、25 亿市值门槛（行情库无市值快照时自动跳过）。行业映射依赖 Tushare，未配置时 `sector_coverage` 为 0，L3 退化为直通，报告中须据实说明。
+A 股不维护静态池文件：标的从行情库当天的 6 位代码里取（约 5,600 只），按当日成交额截断到 3,200 只再进入漏斗。名称来自 `data/market_universes/cn_names.json`（由采集器的 `stock_list_cache.json` 生成），缺失时回退成代码本身。参数走生产 A 股口径：主板/创业板/北交所准入、日均额 4000 万、价格门 2 元、25 亿市值门槛（行情库无市值快照时自动跳过）。
+
+行业映射单独维护：`data/cn_sector_map.json` 由 `.github/workflows/cn_sector_map_sync.yml` 月度刷新（`scripts/cn_sector_map_refresh.py`），数据源是东财 F10 报表 `RPT_F10_BASIC_ORGINFO` 的 `EM2016` 二级行业。不用 `push2` 的 `f100`：机房 IP 连续翻页会被断连；F10 报表支持 `pageSize=5000`，五次请求拉完全市场，完整度校验（行数、行业数、覆盖率）不过就不写文件。快照缺失时 `sector_coverage` 为 0，L3 退化为直通并在日志里提示，不会让漏斗失败。当前全市场 5,606 只覆盖率 100%，按 `top_n_sectors=5` 过滤后 L3 从 1,919 降到 380。
 
 该单元默认 `MarketMax=1800M`、`MARKET_FUNNEL_MAX_SYMBOLS=3200`，单次约一分钟。`GET /api/market/cn-screen` 与 `GET /api/market/review?market=cn` 与美股同构；读盘室的筛选面板和 `/tracking`、`/attribution` 页按市场切换，默认 A 股。
 

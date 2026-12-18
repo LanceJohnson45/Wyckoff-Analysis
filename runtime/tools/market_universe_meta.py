@@ -17,6 +17,8 @@ META_FILES = {
 ALIASES_FILE = "aliases.json"
 # A 股没有手工维护的 meta 文件：名称直接复用采集器的全市场股票列表缓存。
 CN_NAME_CACHE = "data/stock_list_cache.json"
+# 行业快照由月度 Action（cn_sector_map_sync）维护，源是东财 f100。
+CN_SECTOR_MAP = "data/cn_sector_map.json"
 
 
 def _read_meta(path: Path) -> list[dict[str, Any]]:
@@ -65,6 +67,27 @@ def _load_cn_name_rows() -> list[dict[str, Any]]:
         if out:
             return out
     return []
+
+
+def load_cn_sector_map() -> dict[str, str]:
+    """读月度维护的 A 股行业快照（东财 f100）。
+
+    缺失或格式不对时返回空表，调用方让 L3 行业共振退化为直通 —— 宁可少一层过滤，
+    也不要因为一份元数据没同步就整个漏斗失败。
+    """
+    for path in (runtime_resource(CN_SECTOR_MAP), Path.cwd() / CN_SECTOR_MAP):
+        payload = _read_name_table(path)
+        sectors = payload.get("sectors") if isinstance(payload, dict) else None
+        if not isinstance(sectors, dict):
+            continue
+        out = {
+            str(code).strip().upper(): str(industry).strip()
+            for code, industry in sectors.items()
+            if str(code).strip() and str(industry).strip()
+        }
+        if out:
+            return out
+    return {}
 
 
 def _cn_cache_path() -> Path:

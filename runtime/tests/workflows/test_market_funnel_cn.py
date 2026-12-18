@@ -90,3 +90,50 @@ def test_cn_universe_requires_postgres_when_pool_file_is_missing(monkeypatch):
         from workflows.market_funnel_job import _market_universe
 
         _market_universe(runtime_config_from_env("cn", None))
+
+
+def test_sector_map_for_cn_merges_the_monthly_snapshot(tmp_path, monkeypatch):
+    import workflows.market_funnel_job as market_job
+
+    snapshot = tmp_path / "cn_sector_map.json"
+    snapshot.write_text(
+        '{"sectors": {"600519": "白酒Ⅱ", "000001": "银行"}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(market_job, "load_cn_sector_map", lambda: {"600519": "白酒Ⅱ", "000001": "银行"})
+
+    ranked = [{"symbol": "600519", "sector": "饮料制造"}, {"symbol": "300750"}]
+    merged = market_job._sector_map_for_market(runtime_config_from_env("cn", None), ranked)
+
+    # 报价行自带的行业覆盖快照，快照补齐其余标的。
+    assert merged == {"600519": "饮料制造", "000001": "银行"}
+
+
+def test_sector_map_for_us_ignores_the_cn_snapshot(monkeypatch):
+    import workflows.market_funnel_job as market_job
+
+    def boom():
+        raise AssertionError("美股不应读 A 股行业快照")
+
+    monkeypatch.setattr(market_job, "load_cn_sector_map", boom)
+    ranked = [{"symbol": "AAPL.US", "sector": "Technology"}]
+
+    assert market_job._sector_map_for_market(runtime_config_from_env("us", None), ranked) == {"AAPL.US": "Technology"}
+
+
+def test_sector_map_for_cn_degrades_when_snapshot_missing(monkeypatch):
+    import workflows.market_funnel_job as market_job
+
+    monkeypatch.setattr(market_job, "load_cn_sector_map", lambda: {})
+
+    assert market_job._sector_map_for_market(runtime_config_from_env("cn", None), [{"symbol": "600519"}]) == {}
+
+
+def test_load_cn_sector_map_reads_the_monthly_snapshot(tmp_path, monkeypatch):
+    import tools.market_universe_meta as meta
+
+    snapshot = tmp_path / "cn_sector_map.json"
+    snapshot.write_text('{"sectors": {"600519": "白酒Ⅱ", "000001": " "}}', encoding="utf-8")
+    monkeypatch.setattr(meta, "runtime_resource", lambda _relative: snapshot)
+
+    assert meta.load_cn_sector_map() == {"600519": "白酒Ⅱ"}
