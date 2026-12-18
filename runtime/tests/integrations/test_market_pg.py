@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,8 +20,39 @@ from workflows.market_funnel_pg import fetch_pg_inputs
 from workflows.market_funnel_runtime import runtime_config_from_env
 
 
+def _initialize_market_data(conn: psycopg.Connection) -> None:
+    """在独立测试库建立两市分表样本。"""
+    conn.execute("""CREATE TABLE public.stock_hist_cache (
+        symbol text, adjust text, date date, open float, high float, low float, close float,
+        volume float, amount float, pct_chg float, turnover_rate float, amplitude float,
+        PRIMARY KEY (symbol, adjust, date))""")
+    conn.execute("""INSERT INTO public.stock_hist_cache
+        SELECT s, 'qfq', date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000, NULL
+        FROM unnest(ARRAY['000001','INDEX:CN:000300']) s,
+        generate_series(-330, 1) i""")
+    conn.execute("""CREATE TABLE public.us_daily_bars (
+        symbol text, date date, open float, high float, low float, close float, volume float,
+        PRIMARY KEY (symbol,date))""")
+    conn.execute("""INSERT INTO public.us_daily_bars
+        SELECT s, date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000
+        FROM unnest(ARRAY['BRK.B','SPY']) s, generate_series(-330,1) i""")
+    conn.execute("""INSERT INTO public.us_daily_bars VALUES
+        ('OLD','2026-12-15',10,11,9,10,50000),
+        ('BAD','2026-12-15',10,11,9,10,50000),
+        ('BAD','2026-12-16',10,8,9,10,50000),
+        ('NEW','2026-12-16',10,11,9,10,50000)""")
+
+
 @pytest.fixture(scope="module")
 def isolated_pg():
+    supplied = os.getenv("MASSIVE_RUNTIME_TEST_DSN")
+    if supplied:
+        with psycopg.connect(supplied) as conn:
+            if not conn.info.dbname.endswith("_test"):
+                raise ValueError("仅允许独立的 _test 数据库")
+            _initialize_market_data(conn)
+        yield supplied
+        return
     initdb = shutil.which("initdb")
     if not initdb:
         pytest.skip("需要 PostgreSQL 本地测试二进制")
@@ -32,25 +64,7 @@ def isolated_pg():
         try:
             dsn = f"host={root} user=tester dbname=postgres"
             with psycopg.connect(dsn) as conn:
-                conn.execute("""CREATE TABLE public.stock_hist_cache (
-                    symbol text, adjust text, date date, open float, high float, low float, close float,
-                    volume float, amount float, pct_chg float, turnover_rate float, amplitude float,
-                    PRIMARY KEY (symbol, adjust, date))""")
-                conn.execute("""INSERT INTO public.stock_hist_cache
-                    SELECT s, 'qfq', date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000, NULL
-                    FROM unnest(ARRAY['000001','INDEX:CN:000300']) s,
-                    generate_series(-330, 1) i""")
-                conn.execute("""CREATE TABLE public.us_daily_bars (
-                    symbol text, date date, open float, high float, low float, close float, volume float,
-                    PRIMARY KEY (symbol,date))""")
-                conn.execute("""INSERT INTO public.us_daily_bars
-                    SELECT s, date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000
-                    FROM unnest(ARRAY['BRK.B','SPY']) s, generate_series(-330,1) i""")
-                conn.execute("""INSERT INTO public.us_daily_bars VALUES
-                    ('OLD','2026-12-15',10,11,9,10,50000),
-                    ('BAD','2026-12-15',10,11,9,10,50000),
-                    ('BAD','2026-12-16',10,8,9,10,50000),
-                    ('NEW','2026-12-16',10,11,9,10,50000)""")
+                _initialize_market_data(conn)
             yield dsn
         finally:
             subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "-w", "stop"], check=True)

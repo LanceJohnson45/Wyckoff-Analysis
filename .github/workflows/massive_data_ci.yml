@@ -39,6 +39,7 @@ jobs:
     env:
       MASSIVE_TEST_DSN: "host=127.0.0.1 port=5432 dbname=massive_test user=postgres password=local_ci_only sslmode=disable"
       MASSIVE_TEST_DATABASE_URL: "postgres://postgres:local_ci_only@127.0.0.1:5432/massive_api_test"
+      MASSIVE_RUNTIME_TEST_DSN: "host=127.0.0.1 port=5432 dbname=massive_runtime_test user=postgres password=local_ci_only sslmode=disable"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,6 +67,7 @@ jobs:
           import os, psycopg
           with psycopg.connect(os.environ["MASSIVE_TEST_DSN"], autocommit=True) as conn:
               conn.execute("CREATE DATABASE massive_api_test")
+              conn.execute("CREATE DATABASE massive_runtime_test")
           PY
       - name: Verify isolated Python market reads and operational dry-run
         working-directory: runtime
@@ -77,8 +79,6 @@ jobs:
           EFFICIENCY_BASE_URL: "https://example.com/v1"
         run: |
           uv sync --frozen --extra dev --extra mcp --python 3.12
-          export PATH="/usr/lib/postgresql/16/bin:$PATH"
-          command -v initdb
           uv run --frozen --extra dev --extra mcp python -m pytest -q tests/integrations/test_market_pg.py
           uv run --frozen python scripts/daily_job.py --dry-run
       - name: Install locked web dependencies
