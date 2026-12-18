@@ -6,6 +6,36 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({ auth: { getUser: async (id: string) => ({ data: { user: { id } } }) } }),
 }))
 
+const readReport = vi.hoisted(() => vi.fn())
+vi.mock('node:fs/promises', () => ({ readFile: readReport }))
+
+describe('latest US close screen', () => {
+  const fetchScreen = (token: string) => marketRoutes.request('/us-screen', {
+    headers: { Authorization: `Bearer ${token}` },
+  }, { OWNER_USER_ID: 'owner', SUPABASE_URL: 'https://example.invalid', SUPABASE_ANON_KEY: 'test' })
+
+  it('only reads after owner authentication and rejects malformed reports', async () => {
+    expect((await fetchScreen('another')).status).toBe(401)
+    expect(readReport).not.toHaveBeenCalled()
+    readReport.mockResolvedValueOnce('{}')
+    expect((await fetchScreen('owner')).status).toBe(503)
+  })
+
+  it('projects partial coverage and strips local paths and internal scores', async () => {
+    readReport.mockResolvedValueOnce(JSON.stringify({
+      ok: true, market: 'us', symbol_file: '/private', universe_symbol_count: 10, quote_count: 2,
+      selected_count: 2, fetched_count: 1, fetch_stats: { as_of: '2026-12-16', source: 'postgresql', missing_quotes: 8 },
+      metrics: { layer1: 1, layer2: 1, layer3: 1, total_hits: 2, benchmark_symbol: 'SPY.US', sector_coverage: 0 },
+      top_candidates: [{ symbol: 'A.US', name: 'A', triggers: ['test'], raw_triggers: ['a', 'b'], score: 90 }],
+    }))
+    const response = await fetchScreen('owner')
+    expect(response.status).toBe(200)
+    const projection = await response.json()
+    expect(projection).toMatchObject({ fetch_stats: { missing_quotes: 8 }, top_candidates: [{ symbol: 'A.US' }] })
+    expect(JSON.stringify(projection)).not.toMatch(/private|score/)
+  })
+})
+
 function daily(token: string, query: string, rows = false) {
   const MARKET = vi.fn(async () => rows ? { 'AAPL.US': [{ date: '2026-12-10', close: 10 }] } : {})
   const response = marketRoutes.request(`/daily?${query}`, {

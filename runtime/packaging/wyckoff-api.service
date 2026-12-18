@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 DynamicUser=yes
+SupplementaryGroups=wyckoff-screen
+ReadOnlyPaths=-/var/lib/wyckoff-screen
 WorkingDirectory=/opt/wyckoff-api
 ExecStart=/usr/bin/node server.cjs
 Environment=NODE_ENV=production PORT=18095

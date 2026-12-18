@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { usScreen } from '@wyckoff/shared'
 import type { Env } from '../app'
 import { authMiddleware, type AuthContext } from '../middleware/auth'
 import { marketKey } from '../services/market-reader'
@@ -11,6 +13,15 @@ const query = z.object({
 
 export const marketRoutes = new Hono<{ Bindings: Env; Variables: { auth: AuthContext } }>()
 marketRoutes.use('*', authMiddleware)
+marketRoutes.get('/us-screen', async (c) => {
+  try {
+    const report = await readFile('/var/lib/wyckoff-screen/us_result.json', 'utf8')
+    return c.json(usScreen.parse(JSON.parse(report)), 200, { 'Cache-Control': 'private, no-store' })
+  } catch {
+    return c.json({ error: '暂时没有可用的美股收盘筛选报告' }, 503)
+  }
+})
+
 marketRoutes.get('/daily', async (c) => {
   const parsed = query.safeParse(c.req.query())
   if (!parsed.success) return c.json({ error: '日线参数无效' }, 400)

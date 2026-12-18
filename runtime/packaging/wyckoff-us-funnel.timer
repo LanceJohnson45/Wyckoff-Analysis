@@ -1,0 +1,9 @@
+[Unit]
+Description=US Wyckoff screen on the upstream weekday schedule
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 21:35:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

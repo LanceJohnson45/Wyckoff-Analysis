@@ -16,6 +16,12 @@
 
 反向代理须将 `Accept-Profile` 和 `Content-Profile` 固定为 `personal`，否则上游 SDK 默认请求 `public` 会收到 406。浏览器侧仅反代 `/auth/v1/token`、`/auth/v1/user`（只读）、`/auth/v1/logout`、设置和权限视图，以及经过认证的 `/api/`。禁止反代注册、管理、任意目标转发和内部健康检查。API 使用仅回环可访问的 `/auth/v1/user` 和 `/rest/v1/`。更新后验证令牌登录、刷新、退出、缺数和未授权拒绝。单实例限流使用进程内计数，重启清零。
 
+### 美股收盘筛选
+
+VPS 只运行上游 `scripts/market_funnel_job.py --market us`，参数回测和 Optuna 留在开发机。安装 `packaging/wyckoff-screen.conf` 到 `sysusers.d` 并用 `systemd-sysusers` 创建专用账号，再安装 `wyckoff-us-funnel.service`、`wyckoff-us-funnel.timer` 和 `wyckoff-api.service`。筛选进程从 `/opt/wyckoff-funnel/app/` 运行，解释器位于相邻 `.venv/`，只允许访问本机网络。它复用只读行情凭据，不写推荐表、不发送通知。
+
+启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每周一至五 21:35 UTC 读取运行时最新可见截面。采集任务独立运行，时间先后不保证数据完整。补齐后可用 `systemctl start wyckoff-us-funnel` 重筛。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
+
 ## wxjer 运行方式
 
 在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。仅授予独立账号对 `public.stock_hist_cache` 的 SELECT 权限。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。

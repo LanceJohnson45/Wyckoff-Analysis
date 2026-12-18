@@ -1,5 +1,7 @@
 import { Compass, MessageSquareText, Pin, type LucideIcon } from 'lucide-react'
 import { usePreferences } from '@/lib/preferences'
+import { useAuthStore } from '@/stores/auth'
+import { UsScreen } from './us-screen'
 import type { ChatConfig, ReadingRoomTab } from './types'
 
 export function ChatHeader({
@@ -18,6 +20,7 @@ export function ChatHeader({
   onTabChange: (tab: ReadingRoomTab) => void
 }) {
   const { t } = usePreferences()
+  const session = useAuthStore(s => s.session)
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border px-6 py-3">
       <div className="flex min-w-0 items-center gap-3">
@@ -27,6 +30,9 @@ export function ChatHeader({
         {!config.configured && hasUser && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-200">{config.error ? t('chat.configErrorBadge') : t('chat.noApiKey')}</span>}
       </div>
       <ReadingRoomTabs activeTab={activeTab} messageCount={messageCount} watchCount={watchCount} onChange={onTabChange} />
+      {import.meta.env.VITE_MARKET_SOURCE === 'postgresql' && session && activeTab === 'desk' && (
+        <UsScreen token={session.access_token} userId={session.user.id} />
+      )}
     </div>
   )
 }
