@@ -54,9 +54,31 @@ def test_batch_rows_keep_only_requested_day_and_valid_prices() -> None:
     }
     rows = _records({"600519.SH": data, "600000.SH": data}, {"600519.SH": set(days[1:])}, now)
     assert [(row["symbol"], row["date"], row["adjust"]) for row in rows] == [("600519", days[-1], "qfq")]
+    assert rows[0]["volume"] == 1000
     assert abs(rows[0]["pct_chg"] - 2) < 1e-9
     assert rows[0]["amplitude"] == 5
     assert rows[0]["updated_at"] == now
+
+
+def test_batch_rows_converts_lot_volume_to_shares_and_derives_pct_chg() -> None:
+    """TickFlow 返回成交量为手（amount/(vol*close)≈100）且无 prev_close 时，应转为股并由前收盘推导 pct_chg。"""
+    tz = ZoneInfo("Asia/Shanghai")
+    now = datetime(2026, 12, 18, 18, tzinfo=tz)
+    d1, d2 = date(2026, 12, 17), date(2026, 12, 18)
+    data = {
+        "timestamp": [int(datetime.combine(d, datetime.min.time(), tzinfo=tz).timestamp() * 1000) for d in (d1, d2)],
+        "open": [20.0, 21.0],
+        "high": [21.0, 22.0],
+        "low": [19.8, 20.5],
+        "close": [20.0, 21.0],
+        "volume": [180000, 200000],
+        "amount": [360000000.0, 420000000.0],
+    }
+    rows = _records({"603618.SH": data}, {"603618.SH": {d2}}, now)
+    assert len(rows) == 1
+    assert rows[0]["volume"] == 20000000.0
+    assert abs(rows[0]["pct_chg"] - 5.0) < 1e-9
+    assert abs(rows[0]["amplitude"] - 7.5) < 1e-9
 
 
 def test_historical_suspension_uses_verified_continuous_range(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -392,30 +392,44 @@ async function fetchKlineViaTushare(deps: ToolDeps, code: string, token: string,
       date: dt.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
       open: Number(row[1] || 0) * ratio, high: Number(row[2] || 0) * ratio,
       low: Number(row[3] || 0) * ratio, close: Number(row[4] || 0) * ratio,
-      volume: Number(row[5] || 0),
+      volume: Number(row[5] || 0) * 100,
     }
   }).filter((d): d is KlineRow => d !== null && d.date !== '' && d.close > 0)
 }
 
+function normalizeShareVolume(close: number, volume: number, amount: number): number {
+  if (close > 0 && volume > 0 && amount > 0) {
+    const ratio = (amount / volume) / close
+    if (ratio >= 30 && ratio <= 300) return volume * 100
+  }
+  return volume
+}
+
 function parseKlineRows(rows: unknown[]): KlineRow[] {
-  return (rows as Record<string, unknown>[]).map(r => ({
-    date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
-    open: Number(r.open || 0),
-    high: Number(r.high || 0),
-    low: Number(r.low || 0),
-    close: Number(r.close || 0),
-    volume: Number(r.volume || r.vol || 0),
-  })).filter(d => d.date && d.close > 0)
+  return (rows as Record<string, unknown>[]).map(r => {
+    const close = Number(r.close || 0)
+    return {
+      date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
+      open: Number(r.open || 0),
+      high: Number(r.high || 0),
+      low: Number(r.low || 0),
+      close,
+      volume: normalizeShareVolume(close, Number(r.volume || r.vol || 0), Number(r.amount || 0)),
+    }
+  }).filter(d => d.date && d.close > 0)
 }
 
 function parseTickFlowTable(table: Record<string, unknown[]>): KlineRow[] {
   const ts = Array.isArray(table.timestamp) ? table.timestamp : []
   if (ts.length === 0) return []
-  const o = table.open || [], h = table.high || [], l = table.low || [], c = table.close || [], v = table.volume || []
-  return ts.map((t, i) => ({
-    date: formatTimestamp(t), open: Number(o[i] || 0), high: Number(h[i] || 0),
-    low: Number(l[i] || 0), close: Number(c[i] || 0), volume: Number(v[i] || 0),
-  })).filter(d => d.date && d.close > 0)
+  const o = table.open || [], h = table.high || [], l = table.low || [], c = table.close || [], v = table.volume || [], a = table.amount || []
+  return ts.map((t, i) => {
+    const close = Number(c[i] || 0)
+    return {
+      date: formatTimestamp(t), open: Number(o[i] || 0), high: Number(h[i] || 0),
+      low: Number(l[i] || 0), close, volume: normalizeShareVolume(close, Number(v[i] || 0), Number(a[i] || 0)),
+    }
+  }).filter(d => d.date && d.close > 0)
 }
 
 function findTickFlowTable(data: unknown, symbol: string): Record<string, unknown[]> | null {

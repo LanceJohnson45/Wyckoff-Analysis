@@ -957,6 +957,11 @@ def _fetch_stock_tickflow(
     pct = (close / prev_ref - 1.0) * 100.0
     amp = (pd.to_numeric(out.get("high"), errors="coerce") - pd.to_numeric(out.get("low"), errors="coerce")) / prev_ref * 100.0
 
+    volume = pd.to_numeric(out.get("volume"), errors="coerce")
+    amount = pd.to_numeric(out.get("amount"), errors="coerce")
+    lot_mask = (volume > 0) & (amount > 0) & (close > 0) & (((amount / volume) / close).between(30.0, 300.0))
+    volume = volume.where(~lot_mask, volume * 100.0)
+
     result = pd.DataFrame(
         {
             "日期": out["date"],
@@ -964,8 +969,8 @@ def _fetch_stock_tickflow(
             "最高": pd.to_numeric(out.get("high"), errors="coerce"),
             "最低": pd.to_numeric(out.get("low"), errors="coerce"),
             "收盘": close,
-            "成交量": pd.to_numeric(out.get("volume"), errors="coerce"),
-            "成交额": pd.to_numeric(out.get("amount"), errors="coerce"),
+            "成交量": volume,
+            "成交额": amount,
             "涨跌幅": pct,
             "换手率": pd.NA,
             "振幅": amp,
@@ -1052,6 +1057,11 @@ def _fetch_stock_tickflow_global(
         - pd.to_numeric(out.get("low"), errors="coerce")
     ) / prev_ref * 100.0
 
+    volume = pd.to_numeric(out.get("volume"), errors="coerce")
+    amount = pd.to_numeric(out.get("amount"), errors="coerce")
+    lot_mask = (volume > 0) & (amount > 0) & (close > 0) & (((amount / volume) / close).between(30.0, 300.0))
+    volume = volume.where(~lot_mask, volume * 100.0)
+
     result = pd.DataFrame(
         {
             "日期": out["date"],
@@ -1059,8 +1069,8 @@ def _fetch_stock_tickflow_global(
             "最高": pd.to_numeric(out.get("high"), errors="coerce"),
             "最低": pd.to_numeric(out.get("low"), errors="coerce"),
             "收盘": close,
-            "成交量": pd.to_numeric(out.get("volume"), errors="coerce"),
-            "成交额": pd.to_numeric(out.get("amount"), errors="coerce"),
+            "成交量": volume,
+            "成交额": amount,
             "涨跌幅": pct,
             "换手率": pd.NA,
             "振幅": amp,
@@ -1576,7 +1586,12 @@ def fetch_index_hist(
             start=start_s,
             end=end_s,
         ):
-            return checked(frame)
+            checked_frame = checked(frame)
+            vols = pd.to_numeric(checked_frame["volume"], errors="coerce")
+            # Yahoo 对 000001.SS / 399001.SZ 的历史日线与当日日线存在 1000~10000 倍量纲断层（数十万 vs 数十亿股），拒绝入库并切东财/新浪。
+            if len(vols.dropna()) >= 5 and (vols.min() <= 0 or float(vols.max()) / max(float(vols.median()), 1.0) > 100.0):
+                raise RuntimeError(f"yfinance CN index volume unit cliff max/median={float(vols.max()) / max(float(vols.median()), 1.0):.1f}")
+            return checked_frame
         raise RuntimeError(
             f"yfinance insufficient history rows={len(frame)} for range {start_s}..{end_s}"
         )
