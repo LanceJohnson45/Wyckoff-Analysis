@@ -4,6 +4,23 @@ from __future__ import annotations
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, Index, Integer, MetaData, String, Table
 
+MARKET_READ_GRANTS = """
+DO $grant$
+DECLARE reader text;
+BEGIN
+    FOR reader IN SELECT DISTINCT grantee FROM information_schema.role_table_grants
+        WHERE table_schema='public' AND table_name='stock_hist_cache'
+          AND privilege_type='SELECT' AND grantee<>current_user
+    LOOP
+        IF reader='PUBLIC' THEN
+            GRANT SELECT ON public.us_daily_bars TO PUBLIC;
+        ELSE
+            EXECUTE format('GRANT SELECT ON public.us_daily_bars TO %I', reader);
+        END IF;
+    END LOOP;
+END $grant$;
+"""
+
 METADATA = MetaData()
 BARS = Table(
     "us_daily_bars",

@@ -53,12 +53,7 @@ def fetch_pg_inputs(symbols: list[str], runtime: RuntimeConfig):
     keys = [market_pg.cache_key(s) for s in symbols]
     with market_pg.snapshot() as conn:
         # Use the newest stock session, never quietly shift a whole pool back to a stale benchmark.
-        as_of = conn.execute(
-            """SELECT max(t.date) FROM unnest(%s::text[]) AS u(symbol)
-               CROSS JOIN LATERAL (SELECT date FROM public.stock_hist_cache
-                   WHERE symbol=u.symbol AND adjust='qfq' AND date<=%s ORDER BY date DESC LIMIT 1) t""",
-            (keys, end),
-        ).fetchone()[0]
+        as_of = market_pg.latest_date(conn, keys, end)
         if as_of is None:
             raise RuntimeError(f"行情库缺少截至 {end} 的股票池日线，共 {len(keys)} 只")
         client = DailySnapshot(conn, runtime.spec.key, as_of)

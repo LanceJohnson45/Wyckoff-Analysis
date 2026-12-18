@@ -21,7 +21,7 @@ export default defineConfig({
   })],
   test: {
     include: ['src/**/*.test.ts'],
-    exclude: ['src/services/python-sandbox.integration.test.ts'],
+    exclude: ['src/services/python-sandbox.integration.test.ts', 'src/services/**/*.pg.test.ts'],
     restoreMocks: true,
   },
 })

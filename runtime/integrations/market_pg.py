@@ -36,6 +36,20 @@ CROSS JOIN LATERAL (
 ) AS bar
 ORDER BY requested.symbol, bar.date
 """
+_US_BARS = """
+SELECT requested.symbol, bar.*
+FROM unnest(%s::text[]) AS requested(symbol)
+CROSS JOIN LATERAL (
+    SELECT date, open, high, low, close, volume,
+           NULL::double precision AS amount, NULL::double precision AS pct_chg,
+           NULL::double precision AS turnover_rate, NULL::double precision AS amplitude
+    FROM public.us_daily_bars
+    WHERE symbol = replace(regexp_replace(requested.symbol, '^(INDEX:)?US:', ''), '-', '.')
+      AND date BETWEEN %s AND %s
+    ORDER BY date DESC LIMIT %s
+) AS bar
+ORDER BY requested.symbol, bar.date
+"""
 
 
 def enabled() -> bool:
@@ -76,7 +90,7 @@ def histories(
 ) -> dict[str, pd.DataFrame]:
     if start > end:
         raise ValueError("开始日期晚于截止日")
-    rows = conn.execute(_BARS, (list(dict.fromkeys(keys)), start, end, count)).fetchall()
+    rows = bar_rows(conn, keys, start, end, count)
     frame = pd.DataFrame.from_records(rows, columns=["symbol", *_COLUMNS])
     if frame.empty:
         return {}
@@ -92,6 +106,22 @@ def histories(
         for key, group in frame.groupby("symbol", sort=False)
         if group.date.iloc[-1] == latest[key]
     }
+
+
+def bar_rows(conn: psycopg.Connection, keys: list[str], start: date, end: date, count: int | None):
+    """分别读取两市，保持股票代码和日期的索引查询。"""
+    us = [key for key in dict.fromkeys(keys) if key.startswith(("US:", "INDEX:US:"))]
+    other = [key for key in dict.fromkeys(keys) if key not in us]
+    rows = []
+    for selected, query in ((us, _US_BARS), (other, _BARS)):
+        if selected:
+            rows.extend(conn.execute(query, (selected, start, end, count)).fetchall())
+    return rows
+
+
+def latest_date(conn: psycopg.Connection, keys: list[str], end: date) -> date | None:
+    """保留最新原始行情日期，不能因后续校验失败而悄悄倒退交易日。"""
+    return max((row[1] for row in bar_rows(conn, keys, date.min, end, 1)), default=None)
 
 
 def history(

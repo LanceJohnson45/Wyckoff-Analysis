@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 import structlog
 
 from integrations.massive_client import CN, ET, MassiveClient, MassiveError, MassiveSettings
-from integrations.massive_store import BARS, IMPORTS, METADATA, SPLITS
+from integrations.massive_store import BARS, IMPORTS, METADATA, SPLITS, MARKET_READ_GRANTS
 from integrations.postgres_base import get_postgres_dsn
 
 LOG = structlog.get_logger()
@@ -256,6 +256,7 @@ async def import_market(args: argparse.Namespace) -> int:
     try:
         async with engine.begin() as conn:
             await conn.run_sync(METADATA.create_all)
+            await conn.execute(text(MARKET_READ_GRANTS))
         async with httpx.AsyncClient(
             base_url="https://api.massive.com", headers={"Authorization": f"Bearer {key}"}, timeout=45, follow_redirects=False
         ) as http:

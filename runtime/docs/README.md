@@ -18,7 +18,7 @@
 
 ## wxjer 运行方式
 
-在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。仅授予独立账号对 `public.stock_hist_cache` 的 SELECT 权限。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。
+在 `runtime/` 执行 `uv sync --frozen --python 3.12`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。独立只读账号需要对 `public.stock_hist_cache`（A 股）和 `public.us_daily_bars`（美股）拥有 SELECT 权限。美股使用 Massive 全市场拆股复权，SPY/IWM 基准从同一专表读取；港股行情不再维护。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。
 
 Python 日线只查 `qfq`。用 `END_CALENDAR_DAY=YYYY-MM-DD` 指定日期上限。港美股漏斗按池内截至该日的最新交易日选取有效报价，基准和历史须在同日有数据。库内缺失或非正成交额用收盘价乘成交量估算。报告列出当日缺报价、估算成交额及预筛后日线不足的数量。没有有效历史或同日基准时停止，部分覆盖时结果仅代表可用样本。分钟线、历史全市场 RPS 和未入库的市值与行业信息不能据日线推断。
 

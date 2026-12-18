@@ -38,13 +38,19 @@ def isolated_pg():
                     PRIMARY KEY (symbol, adjust, date))""")
                 conn.execute("""INSERT INTO public.stock_hist_cache
                     SELECT s, 'qfq', date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000, NULL
-                    FROM unnest(ARRAY['US:BRK-B','INDEX:US:SPY','000001','INDEX:CN:000300']) s,
+                    FROM unnest(ARRAY['000001','INDEX:CN:000300']) s,
                     generate_series(-330, 1) i""")
-                conn.execute("""INSERT INTO public.stock_hist_cache VALUES
-                    ('US:OLD','qfq','2026-12-15',10,11,9,10,50000),
-                    ('US:BAD','qfq','2026-12-15',10,11,9,10,50000),
-                    ('US:BAD','qfq','2026-12-16',10,8,9,10,50000),
-                    ('US:NEW','qfq','2026-12-16',10,11,9,10,50000)""")
+                conn.execute("""CREATE TABLE public.us_daily_bars (
+                    symbol text, date date, open float, high float, low float, close float, volume float,
+                    PRIMARY KEY (symbol,date))""")
+                conn.execute("""INSERT INTO public.us_daily_bars
+                    SELECT s, date '2026-12-16' + i, 10, 12, 9, 10 + i%2, 80000
+                    FROM unnest(ARRAY['BRK.B','SPY']) s, generate_series(-330,1) i""")
+                conn.execute("""INSERT INTO public.us_daily_bars VALUES
+                    ('OLD','2026-12-15',10,11,9,10,50000),
+                    ('BAD','2026-12-15',10,11,9,10,50000),
+                    ('BAD','2026-12-16',10,8,9,10,50000),
+                    ('NEW','2026-12-16',10,11,9,10,50000)""")
             yield dsn
         finally:
             subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "-w", "stop"], check=True)
