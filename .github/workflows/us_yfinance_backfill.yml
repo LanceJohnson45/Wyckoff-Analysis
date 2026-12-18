@@ -75,7 +75,7 @@ jobs:
         run: |
           uv run --frozen --no-dev python -c "from integrations.postgres_base import postgres_configured; raise SystemExit(0 if postgres_configured() else 'PG连接配置缺失')"
 
-      - name: Backfill one-year US history
+      - name: Backfill US history (default two calendar years)
         env:
           MARKET_DISK_GUARD: "1"
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}

@@ -3,6 +3,7 @@ baostock
 efinance>=0.2.0
 tushare>=1.2.89
 pandas>=2.2.0,<3.0
+exchange-calendars==4.13.3
 streamlit>=1.52.2
 streamlit-javascript>=0.1.5
 google-genai>=0.6.0

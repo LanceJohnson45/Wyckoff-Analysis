@@ -1,5 +1,9 @@
 # 日线更新修复与人工维护（2026-10-16）
 
+## 美股历史窗口
+
+`python -m scripts.us_yfinance_backfill --plan-only --end-date 2026-12-17` 只计算交易日，不连接数据库、读取成分或调用行情接口。省略截止日时使用纽约市场数据就绪时间，周末或休市回退至上一交易日。默认从截止交易日往前推两个自然年，按 XNYS 日历取闭区间。显式 `--start-date` 优先，其次为 `--lookback-days` 或 `US_BACKFILL_LOOKBACK_DAYS` 指定的自然日跨度。日更股票池不随历史窗口改变。跨批次补数应固定首尾日期，实际上市较晚的股票单独统计。
+
 ## 行情数据盘监控
 
 在 PostgreSQL 宿主机用 `python3 scripts/stock_disk_probe.py --init 容器名 库名 角色名 PGDATA宿主机目录` 初始化。先核对容器的实际数据目录和绑定挂载，确认容器内本地套接字允许指定角色登录。用 systemd 定时器每分钟执行同一命令并去掉 `--init`。数据库或挂载调整后重新核对路径。`public.market_disk_status` 只保留一行普通用户可用字节数和数据库时间戳，不记录密钥。采样器不发送消息。

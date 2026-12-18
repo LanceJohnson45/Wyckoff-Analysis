@@ -1,15 +1,15 @@
 """固定美股维护目标日，开跑前确认 Yahoo 已提供有效收盘数据。"""
 
 import argparse
-from datetime import date, timedelta
+from datetime import date
 import os
 
 import pandas as pd
 import structlog
 
 from integrations.data_source import _fetch_stock_yfinance
-from scripts.us_yfinance_backfill import _approx_us_market_dates
 from utils.trading_clock import resolve_end_calendar_day_for_market
+from utils.us_sessions import us_calendar
 
 LOGGER = structlog.get_logger()
 
@@ -32,7 +32,7 @@ def main() -> int:
     requested = date.fromisoformat(args.end_date) if args.end_date else latest
     if requested > latest:
         parser.error("目标日不得晚于美股已收盘日期")
-    target = _approx_us_market_dates(start=requested - timedelta(days=10), end=requested)[-1]
+    target = us_calendar().date_to_session(pd.Timestamp(requested), direction="previous").date()
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as stream:
             stream.write(f"target_date={target}\n")

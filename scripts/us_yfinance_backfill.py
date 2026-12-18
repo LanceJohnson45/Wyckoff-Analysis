@@ -11,19 +11,6 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
 import pandas as pd
-from pandas.tseries.holiday import (
-    AbstractHolidayCalendar,
-    GoodFriday,
-    Holiday,
-    USLaborDay,
-    USMartinLutherKingJr,
-    USMemorialDay,
-    USPresidentsDay,
-    USThanksgivingDay,
-    nearest_workday,
-)
-
-
 if __name__ == "__main__" or not __package__:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -34,9 +21,8 @@ from integrations.postgres_base import connect_postgres, postgres_enabled
 from integrations.us_sp500_universe import get_sp500_constituents
 from scripts.market_disk_guard import DiskGuard
 from utils.trading_clock import resolve_end_calendar_day_for_market
+from utils.us_sessions import history_sessions
 
-
-DEFAULT_LOOKBACK_DAYS = max(int(os.getenv("US_BACKFILL_LOOKBACK_DAYS", "365")), 30)
 DEFAULT_SLEEP_SECONDS = max(float(os.getenv("US_BACKFILL_SLEEP_SECONDS", "0.5")), 0.0)
 DEFAULT_JITTER_SECONDS = max(float(os.getenv("US_BACKFILL_JITTER_SECONDS", "0.2")), 0.0)
 DEFAULT_RETRY_TIMES = max(int(os.getenv("US_BACKFILL_RETRY_TIMES", "3")), 1)
@@ -73,66 +59,16 @@ def _parse_symbols(raw: str) -> list[str]:
     return out
 
 
-class _ApproxNyseHolidayCalendar(AbstractHolidayCalendar):
-    rules = [
-        Holiday("NewYearsDay", month=1, day=1, observance=nearest_workday),
-        USMartinLutherKingJr,
-        USPresidentsDay,
-        GoodFriday,
-        USMemorialDay,
-        Holiday(
-            "Juneteenth",
-            month=6,
-            day=19,
-            start_date="2022-06-19",
-            observance=nearest_workday,
-        ),
-        Holiday("IndependenceDay", month=7, day=4, observance=nearest_workday),
-        USLaborDay,
-        USThanksgivingDay,
-        Holiday("Christmas", month=12, day=25, observance=nearest_workday),
-    ]
-
-
-def _approx_us_market_dates(*, start: date, end: date) -> list[date]:
-    business_days = pd.bdate_range(start=start, end=end)
-    if business_days.empty:
-        return []
-    holidays = _ApproxNyseHolidayCalendar().holidays(
-        start=business_days.min(),
-        end=business_days.max(),
-    )
-    holiday_set = {ts.date() for ts in holidays}
-    return [ts.date() for ts in business_days if ts.date() not in holiday_set]
-
-
 def _resolve_target_window(
     *,
     start_date: str | None,
     end_date: str | None,
-    lookback_days: int,
+    lookback_days: int | None,
 ) -> tuple[date, date, list[date]]:
-    if end_date:
-        end_day = pd.to_datetime(end_date, errors="coerce").date()
-    else:
-        end_day = resolve_end_calendar_day_for_market("us")
-    if start_date:
-        start_day = pd.to_datetime(start_date, errors="coerce").date()
-    else:
-        start_day = end_day - timedelta(days=max(int(lookback_days), 1))
-    if start_day > end_day:
-        raise ValueError("start_date must be <= end_date")
-    trade_dates = _approx_us_market_dates(start=start_day, end=end_day)
-    if not trade_dates:
-        raise RuntimeError(f"no US business dates found in requested window {start_day}..{end_day}")
-    snapped_start = trade_dates[0]
-    snapped_end = trade_dates[-1]
-    if snapped_start != start_day or snapped_end != end_day:
-        _log(
-            f"window snapped from {start_day}..{end_day} "
-            f"to US trading window {snapped_start}..{snapped_end}"
-        )
-    return snapped_start, snapped_end, trade_dates
+    end = date.fromisoformat(end_date) if end_date else resolve_end_calendar_day_for_market("us")
+    start = date.fromisoformat(start_date) if start_date else None
+    days = history_sessions(end, start, lookback_days)
+    return days[0], days[-1], days
 
 
 def _missing_ranges(
@@ -587,14 +523,17 @@ def backfill_symbol(
 
 def run_backfill(args: argparse.Namespace) -> int:
     """补齐指定窗口，部分股票未覆盖时返回非零。"""
-    guard = DiskGuard() if os.getenv("MARKET_DISK_GUARD") == "1" else None
-    if guard:
-        guard.check(backfill=True)
     start_day, end_day, expected_dates = _resolve_target_window(
         start_date=args.start_date,
         end_date=args.end_date,
-        lookback_days=max(int(args.lookback_days), 1),
+        lookback_days=args.lookback_days,
     )
+    if args.plan_only:
+        print(f"XNYS {start_day}..{end_day} sessions={len(expected_dates)}")
+        return 0
+    guard = DiskGuard() if os.getenv("MARKET_DISK_GUARD") == "1" else None
+    if guard:
+        guard.check(backfill=True)
     symbols = _load_symbols(symbols_arg=args.symbols, limit=max(int(args.limit), 0))
     stats = {
         "symbols_total": len(symbols),
@@ -664,7 +603,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Backfill US daily bars into stock_hist_cache via yfinance")
     parser.add_argument("--start-date", default=os.getenv("US_BACKFILL_START_DATE", ""))
     parser.add_argument("--end-date", default=os.getenv("US_BACKFILL_END_DATE", ""))
-    parser.add_argument("--lookback-days", type=int, default=DEFAULT_LOOKBACK_DAYS)
+    parser.add_argument("--lookback-days", type=int, default=os.getenv("US_BACKFILL_LOOKBACK_DAYS") or None,
+                        help="Override the two-year history window with a calendar-day span")
+    parser.add_argument("--plan-only", action="store_true", help="Print the XNYS window without fetching or writing data")
     parser.add_argument("--sleep-seconds", type=float, default=DEFAULT_SLEEP_SECONDS)
     parser.add_argument("--jitter-seconds", type=float, default=DEFAULT_JITTER_SECONDS)
     parser.add_argument("--retry-times", type=int, default=DEFAULT_RETRY_TIMES)

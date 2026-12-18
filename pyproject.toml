@@ -37,6 +37,7 @@ dependencies = [
     "anthropic>=0.30.0",
     "openai>=1.30.0",
     "structlog>=25.5.0",
+    "exchange-calendars==4.13.3",
 ]
 
 [project.optional-dependencies]

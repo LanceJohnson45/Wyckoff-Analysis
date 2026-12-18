@@ -51,7 +51,7 @@ Web + CLI 双通道，Gemini / Claude / OpenAI 三选一，GitHub Actions 定时
 
 ## 数据源
 
-美股日更和历史补数共用[行情数据盘监控](docs/market_data_maintenance.md#行情数据盘监控)。数据盘可用空间低于 8 GiB 时飞书预警，低于 5 GiB 或采样失效时停止新增回填批次。
+美股历史补数默认覆盖最近两个自然年内的 XNYS 交易日，执行 `python -m scripts.us_yfinance_backfill --plan-only` 可离线查看日期与交易日数。美股日更和历史补数共用[行情数据盘监控](docs/market_data_maintenance.md#行情数据盘监控)。数据盘可用空间低于 8 GiB 时飞书预警，低于 5 GiB 或采样失效时停止新增回填批次。
 
 个股日线自动降级：
 
