@@ -10,10 +10,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -193,7 +195,18 @@ def sync_dataset(conn, dataset: Dataset, period: str, deadline: float, *, sleep=
         sleep(PAGE_SLEEP)
 
 
+def _apply_systemd_credential() -> None:
+    """VPS 上由 systemd 解密 DSN；本地开发仍走 PG_DSN/PG_*。"""
+    directory = os.environ.get("CREDENTIALS_DIRECTORY", "").strip()
+    if not directory or os.environ.get("PG_DSN", "").strip():
+        return
+    path = Path(directory) / "wyckoff-tag.dsn"
+    if path.is_file():
+        os.environ["PG_DSN"] = path.read_text(encoding="utf-8").strip()
+
+
 def main() -> int:
+    _apply_systemd_credential()
     parser = argparse.ArgumentParser(description="同步 A 股行业/题材标签到 PostgreSQL")
     parser.add_argument("--budget-seconds", type=int, default=DEFAULT_BUDGET_SECONDS)
     parser.add_argument("--period", default="", help="覆盖月份，默认按 UTC 当月 YYYYMM")

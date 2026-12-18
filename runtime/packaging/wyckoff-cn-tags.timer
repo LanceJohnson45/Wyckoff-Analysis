@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily attempt to finish this month's CN tag snapshot
+
+[Timer]
+OnCalendar=*-*-* 12:10:00 UTC
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target

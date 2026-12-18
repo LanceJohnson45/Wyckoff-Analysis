@@ -1,9 +1,9 @@
 name: CN Tag Sync
 
 on:
-  schedule:
-    # 每天尝试一次：本月数据集没抓完就续跑，抓完了当天直接空转退出。
-    - cron: "10 12 * * *"
+  # 日常由 VPS 上的 wyckoff-cn-tags.timer 跑（同一台机器写本机 PG，不用
+  # 走 GitHub 网络、也不用把写库凭据放进仓库 secret）。这里只留手动兜底：
+  # 换 VPS、或想从 CI 复盘时手动触发一次。
   workflow_dispatch:
 
 concurrency:
