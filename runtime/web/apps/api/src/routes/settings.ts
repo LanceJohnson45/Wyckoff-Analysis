@@ -5,6 +5,8 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import {
   normalizeTickFlowSymbol,
+  isGoogleGeminiChat,
+  patchGeminiRequestBody,
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
   isAllowedModelBaseUrl,
@@ -46,9 +48,13 @@ settingsRoutes.post('/test-model', async (c) => {
       maxRetries: 0,
       prompt: '请仅回复 OK。这是一条 Wyckoff 设置页模型连通性测试请求。',
       temperature: 0,
-      maxOutputTokens: 8,
+      // Thinking tokens share the output budget with the visible probe answer.
+      maxOutputTokens: isGoogleGeminiChat(`${config.base_url.replace(/\/+$/, '')}/chat/completions`) ? 1024 : 8,
       abortSignal: c.req.raw.signal,
     })
+    if (!result.text.trim()) {
+      return c.json({ ok: false, error: '模型响应没有正文，连通性测试未通过，请检查模型和输出额度。' }, 422)
+    }
     return c.json({
       ok: true,
       provider: config.provider,
@@ -143,7 +149,7 @@ function providerModel(config: Required<ModelTestConfig>, send = globalThis.fetc
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const body = config.provider === 'deepseek' ? patchDeepSeekApiBody(requestUrl, init?.body, 'off') : init?.body
-    return send(input, { ...init, body, redirect: 'error' })
+    return send(input, { ...init, body: patchGeminiRequestBody(requestUrl, body, 'probe'), redirect: 'error' })
   }
   return createOpenAI({ apiKey: config.api_key, baseURL: config.base_url, fetch: fetchImpl }).chat(resolved.model)
 }

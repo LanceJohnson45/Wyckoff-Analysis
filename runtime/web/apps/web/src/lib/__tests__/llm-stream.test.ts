@@ -136,6 +136,24 @@ describe('streamLLMResponse', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['https://generativelanguage.googleapis.com/v1beta/openai', 'https://opencode.ai/inference/go/openai/v1'])(
+    'tunes only a Google direct report at %s', async base_url => {
+      const config: LLMConfig = { provider: 'gemini', api_key: 'placeholder', model: 'gemini-3.8-flash', base_url }
+      const fetchMock = vi.fn().mockResolvedValue(sseResponse(['data: {"choices":[{"delta":{"content":"完整正文"},"finish_reason":"stop"}]}']))
+      vi.stubGlobal('fetch', fetchMock)
+      const messages = [{ role: 'user' as const, content: '保留完整K线' }]
+      await expect(streamLLMResponse(config, messages, { maxTokens: 4000 })).resolves.toBe('完整正文')
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+      expect(body.messages).toEqual(messages)
+      expect(body.max_tokens).toBe(4000)
+      if (base_url.includes('googleapis.com')) {
+        expect(body).toMatchObject({ reasoning_effort: 'low', stream_options: { include_usage: true } })
+      } else {
+        expect(body).not.toHaveProperty('reasoning_effort')
+        expect(body).not.toHaveProperty('stream_options')
+      }
+    },
+  )
   it('does not inject official fields into a DeepSeek-named proxy model', async () => {
     const config: LLMConfig = {
       provider: 'deepseek', api_key: 'proxy-key', model: 'deepseek-v4-flash',

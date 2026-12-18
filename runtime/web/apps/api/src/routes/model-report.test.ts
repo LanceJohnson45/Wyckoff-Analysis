@@ -3,6 +3,7 @@ import { chatRoutes } from './chat'
 import { reportRoutes } from './model-report'
 import { settingsRoutes } from './settings'
 
+vi.mock('../middleware/planet-membership', () => ({ isActivePlanetMember: async () => false }))
 const read = vi.hoisted(() => vi.fn())
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({
   auth: { getUser: async (id: string) => ({ data: { user: { id } } }) },
@@ -20,6 +21,10 @@ const settings = {
 const send = vi.fn<typeof fetch>()
 const env = { MODEL_FETCH: send, OWNER_USER_ID: 'owner', SUPABASE_URL: 'https://app.example.org', SUPABASE_ANON_KEY: 'test' }
 const headers = { Authorization: 'Bearer owner', 'content-type': 'application/json' }
+const chat = () => chatRoutes.request('/', {
+  method: 'POST', headers,
+  body: JSON.stringify({ messages: [{ id: 'm1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] }),
+}, { ...env, CHAT_TOOL_APPROVAL_SECRET: 'test-secret-with-at-least-thirty-two-characters', CHAT_MIN_INTERVAL_MS: '1' })
 const report = (scene: string, model: string) => reportRoutes.request(`/${scene}`, {
   method: 'POST', headers: { ...headers, 'X-Report-ID': 'test-session', 'X-Target-URL': 'https://ignored.example.org' },
   body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hello' }], max_tokens: 300, api_key: 'discard' }),
@@ -82,6 +87,50 @@ describe('private model routing', () => {
       expect(result.error).not.toContain('private-secret')
     },
   )
+  it('caps a failed Gemini chat turn at two HTTP requests rather than multiplying SDK retries', async () => {
+    read.mockResolvedValue({ data: { ...settings, openai_model: 'gemini-3.8-flash', openai_base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', custom_providers: null } })
+    send.mockImplementation(async () => Response.json({ error: { message: 'Unavailable' } }, { status: 503 }))
+    const result = await chat()
+    expect(await result.text()).toContain('error')
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toMatchObject({ reasoning_effort: 'low', stream: true, stream_options: { include_usage: true } })
+  })
+  it('does not retry after visible stream output even when the remaining stream fails', async () => {
+    send.mockImplementation(async () => new Response([
+      'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"部分正文"},"finish_reason":null}]}',
+      'data: {"error":{"message":"Unavailable","type":"server_error"}}',
+      'data: [DONE]',
+    ].join('\n\n'), { headers: { 'content-type': 'text/event-stream' } }))
+    const response = await chat()
+    const stream = await response.text()
+    expect(stream).toContain('部分正文')
+    expect(stream).toContain('"type":"error"')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+  it.each([401, 403])('does not retry a non-retryable upstream HTTP %i', async status => {
+    send.mockImplementation(async () => Response.json({ error: { message: 'Rejected' } }, { status }))
+    expect(await (await chat()).text()).toContain('"type":"error"')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+  it('applies Gemini controls on the server without relying on the report client', async () => {
+    read.mockResolvedValueOnce({ data: { ...settings, openai_model: 'gemini-3.8-flash', openai_base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', custom_providers: null } })
+    send.mockResolvedValueOnce(new Response('data: ok', { headers: { 'content-type': 'text/event-stream' } }))
+    expect((await report('analysis', 'gemini-3.8-flash')).status).toBe(200)
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toMatchObject({ reasoning_effort: 'low', stream_options: { include_usage: true }, max_tokens: 300 })
+  })
+  it('gives a Gemini probe a bounded thinking budget and rejects empty success responses', async () => {
+    const test = () => settingsRoutes.request('/test-model', {
+      method: 'POST', headers, body: JSON.stringify({ provider: 'gemini', api_key: 'placeholder', model: 'gemini-3.1-pro-preview' }),
+    }, env)
+    send.mockResolvedValueOnce(Response.json({ choices: [{ message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop', index: 0 }] }))
+    expect(await (await test()).json()).toMatchObject({ ok: true, sample: 'OK' })
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body))).toMatchObject({ reasoning_effort: 'low', max_tokens: 1024 })
+    send.mockResolvedValueOnce(Response.json({ choices: [{ message: { role: 'assistant', content: '' }, finish_reason: 'length', index: 0 }] }))
+    const empty = await test()
+    expect(empty.status).toBe(422)
+    expect(await empty.json()).toMatchObject({ ok: false, error: expect.stringContaining('没有正文') })
+    expect(send).toHaveBeenCalledTimes(2)
+  })
   it('keeps hosted checks restricted, accepts a personal public endpoint and rejects private URLs', async () => {
     const test = (base_url: string, personal = true) => settingsRoutes.request('/test-model', {
       method: 'POST', headers, body: JSON.stringify({ provider: 'openai', api_key: 'test', model: 'solo', base_url }),

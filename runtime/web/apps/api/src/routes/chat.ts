@@ -23,6 +23,8 @@ import {
   selectMarketWatchCodes,
   ALLOWED_PROXY_TARGET_ORIGINS,
   normalizeGeminiStream,
+  isGoogleGeminiChat,
+  patchGeminiRequestBody,
   removeSupersededToolApprovals,
   sanitizeMessagesForChatTransport,
   PROVIDER_BASE_URLS,
@@ -211,10 +213,10 @@ function createProviderFetch(reasoningLevel?: DeepSeekReasoningLevel, send = glo
     const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const oneRouteBody = isOneRouteChatCompletion(requestUrl) ? patchOneRouteBody(init?.body) : init?.body
     const deepSeekLevel = requestUrl.endsWith('/responses') ? reasoningLevel : 'off'
-    const patchedBody = patchDeepSeekApiBody(requestUrl, oneRouteBody, deepSeekLevel)
+    const patchedBody = patchGeminiRequestBody(requestUrl, patchDeepSeekApiBody(requestUrl, oneRouteBody, deepSeekLevel))
     const response = await send(input, { ...init, body: patchedBody, redirect: 'manual' })
     if (response.status >= 300 && response.status < 400) throw new Error('Model provider redirects are not allowed')
-    if (isGeminiChatCompletion(requestUrl) && isSseResponse(response) && response.body) {
+    if (isGoogleGeminiChat(requestUrl) && isSseResponse(response) && response.body) {
       return new Response(normalizeGeminiStream(response.body), {
         status: response.status,
         statusText: response.statusText,
@@ -416,6 +418,8 @@ async function runChatSegment(
 ) {
   const result = streamText({
     model: resolved.model,
+    // Retry once in runChatWithResilience; SDK retries would multiply the budget.
+    maxRetries: 0,
     system,
     messages: modelMessages,
     tools,
@@ -436,15 +440,16 @@ async function runChatSegment(
   let hasToolApproval = false
   let hasIncompleteToolCall = false
   let outputStarted = false
+  let streamError: unknown
   const streamStartedAt = Date.now()
   const generationClock = createModelGenerationClock(streamStartedAt)
 
   for await (const chunk of result.toUIMessageStream({
-    onError: (error) => { throw error },
+    onError: (error) => { streamError = error; return 'Model stream failed' },
     sendStart: segmentIndex === 0,
     sendFinish: false,
   })) {
-    if (chunk.type === 'error') throw new Error(chunk.errorText)
+    if (chunk.type === 'error') throw Object.assign(streamError instanceof Error ? streamError : new Error(chunk.errorText), { outputStarted })
     if (chunk.type === 'tool-input-start') openToolCalls.add(chunk.toolCallId)
     if (chunk.type === 'tool-input-available' || chunk.type === 'tool-input-error') openToolCalls.delete(chunk.toolCallId)
     if (chunk.type === 'tool-input-error') hasIncompleteToolCall = true
@@ -634,7 +639,7 @@ async function runChatAttempt(args: ChatResilienceArgs, config: ChatModelConfig,
     succeeded = true
   } catch (error) {
     throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
-      outputStarted,
+      outputStarted: outputStarted || Boolean((error as { outputStarted?: boolean })?.outputStarted),
     })
   } finally {
     writeStageProgress(args.writer, { stage: 'model', state: 'completed', success: succeeded, model: config.model })
@@ -766,10 +771,6 @@ function isOneRouteChatCompletion(url: string): boolean {
   } catch {
     return false
   }
-}
-
-function isGeminiChatCompletion(url: string): boolean {
-  return url.startsWith('https://generativelanguage.googleapis.com') && url.includes('/chat/completions')
 }
 
 function isSseResponse(response: Response): boolean {

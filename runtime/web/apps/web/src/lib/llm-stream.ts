@@ -3,6 +3,7 @@ import {
   DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS,
   deepSeekThinkingBody,
   isOfficialDeepSeek,
+  patchGeminiRequestBody,
   resolveOfficialDeepSeekModel,
 } from '@wyckoff/shared'
 import type { LLMConfig } from './chat-agent'
@@ -199,14 +200,14 @@ function buildStreamRequest(
       'Authorization': `Bearer ${config.api_key}`,
       'X-Target-URL': config.base_url,
     },
-    body: JSON.stringify({
+    body: String(patchGeminiRequestBody(`${config.base_url.replace(/\/+$/, '')}/chat/completions`, JSON.stringify({
       model: resolved.model,
       messages,
       ...(!officialDeepSeek ? { temperature: opts.temperature ?? 0.5 } : {}),
       ...(officialDeepSeek ? deepSeekThinkingBody(reasoningLevel) : {}),
       max_tokens: maxTokens,
       stream: true,
-    }),
+    }))),
   }
 }
 

@@ -4,7 +4,7 @@
 
 `wxjer` 部署版从 `runtime/` 启动。Python 日线、指数和港美股漏斗默认读取 PostgreSQL。服务端注入 `WYCKOFF_MARKET_DSN`，只读账号通过 `public.us_daily_bars` 获取美股和 ETF 的 Massive 拆股复权日线，其他市场仍查 `public.stock_hist_cache`。配置、覆盖及与上游的差异见 [运行说明](docs/README.md)。以下上游文档中的即时取数说明仅适用于上游模式。
 
-> 个人版 Node 入口默认仅监听回环地址。Web 构建使用 `VITE_MARKET_SOURCE=postgresql`，图表和导出读取库内前复权日线，关闭公开注册与默认遥测。VPS 运行美股 Wyckoff 收盘筛选，结果见读盘室的快捷入口。手机点左上角导航进入画线、导出和美股复盘。在「设置 → 模型配置」填写可信公网 HTTPS 模型接口，读盘室、单股分析、多股对抗和持仓诊断可共用默认模型或分别指定供应商与模型 ID。OpenCode 用户测试前请核对按量计费或 Go 订阅入口。参数回测在本机运行。GoTrue 单人登录、PostgREST 个人业务库和只读行情库分别配置，详见[个人站点部署说明](docs/README.md)。
+> 个人版 Node 入口默认仅监听回环地址。Web 构建使用 `VITE_MARKET_SOURCE=postgresql`，图表和导出读取库内前复权日线，关闭公开注册与默认遥测。VPS 运行美股 Wyckoff 收盘筛选，结果见读盘室的快捷入口。手机点左上角导航进入画线、导出和美股复盘。在「设置 → 模型配置」填写可信公网 HTTPS 模型接口，读盘室、单股分析、多股对抗和持仓诊断可共用默认模型或分别指定供应商与模型 ID。OpenCode 用户测试前请核对按量计费或 Go 订阅入口。Google 直连的 Gemini Flash/Lite 默认低思考开销，Pro 保持原强度；代理不注入 Google 专用参数，详见运行说明。参数回测在本机运行。GoTrue 单人登录、PostgREST 个人业务库和只读行情库分别配置，详见[个人站点部署说明](docs/README.md)。
 
 **A 股 / 港股 / 美股威科夫量价分析智能体 — 你说人话，他读盘面。**
 

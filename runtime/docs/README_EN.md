@@ -263,6 +263,8 @@ Daily automations (GitHub Actions plus Codex Automation):
 
 **CLI**: Gemini / Claude / OpenAI-compatible endpoints plus a dedicated official DeepSeek V4 adapter. DeepSeek Flash/Pro support `off/low/high/max` reasoning effort and a 1M context window. Retired official aliases are migrated with their prior reasoning semantics, while custom proxy endpoints keep generic OpenAI-compatible request fields.
 
+**Web Gemini requests**: Official Google OpenAI-compatible requests default to low reasoning for Gemini 2.5/3/4 Flash/Lite unless an explicit thinking configuration is present; Pro analysis keeps its default. Probes use low reasoning and a 1,024-token output cap, and empty answers fail the check. Main chat retries are handled by the outer loop, with SDK retries disabled. Input evidence, output limits, saved models, and third-party gateway protocols stay unchanged. Stable prompt prefixes and actual usage metadata support implicit-cache observation; no explicit cache or paid memory service is created. See the [runtime guide](README.md#gemini-请求与成本).
+
 **Web / Pipeline**: 1Route / Gemini / OpenAI / Zhipu / Minimax / DeepSeek / Qwen / Volcengine. Kimi and other OpenAI-compatible providers can be configured via custom `base_url` / `custom_providers`.
 
 ## Configuration

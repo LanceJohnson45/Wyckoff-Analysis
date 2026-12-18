@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS } from '@wyckoff/shared'
+import { DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS, patchGeminiRequestBody } from '@wyckoff/shared'
 import type { Env } from '../app'
 import { authMiddleware, createUserSupabase, type AuthContext } from '../middleware/auth'
 import { anthropicBaseUrl, modelSessionFetch } from '../services/chat-language-model'
@@ -42,7 +42,7 @@ reportRoutes.post('/:scene', async c => {
     const request = modelSessionFetch(send, c.req.header('X-Report-ID'))
     const upstream = await request(url, {
       method: 'POST', headers, signal: c.req.raw.signal, redirect: 'error',
-      body: JSON.stringify({ ...body.data, model: config.model, stream: true }),
+      body: patchGeminiRequestBody(url, JSON.stringify({ ...body.data, model: config.model, stream: true })),
     })
     if (!upstream.ok || !upstream.body || !upstream.headers.get('content-type')?.includes('text/event-stream')) {
       await upstream.body?.cancel()
