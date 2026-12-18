@@ -5,12 +5,10 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 import hashlib
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import JsonValue
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -18,18 +16,10 @@ import structlog
 
 from integrations.massive_store import LIMITS
 
-ROOT = Path(__file__).resolve().parents[1]
 CN = ZoneInfo("Asia/Shanghai")
 ET = ZoneInfo("America/New_York")
 INTERVAL_SECONDS = 13
-LOG = structlog.get_logger()
-
-
-class MassiveSettings(BaseSettings):
-    """只从环境和未跟踪的 .env 读取密钥。"""
-
-    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
-    massive_api_key: SecretStr = SecretStr("")
+logger = structlog.get_logger(__name__)
 
 
 class MassiveError(RuntimeError):
@@ -55,7 +45,7 @@ class MassiveClient:
             await conn.execute(statement.on_conflict_do_update(index_elements=["bucket"], set_={"next_time": statement.excluded.next_time}))
         await asyncio.sleep(max(0, (scheduled - datetime.now(CN)).total_seconds()))
 
-    async def get(self, path: str, params: dict, *, aggregate: bool = True) -> dict:
+    async def get(self, path: str, params: dict[str, JsonValue], *, aggregate: bool = True) -> dict[str, JsonValue]:
         """请求聚合数据，权限不足和空数据保留为明确失败。"""
         for attempt in range(3):
             await self.slot()
@@ -75,7 +65,7 @@ class MassiveClient:
                     delay = max(delay, float(response.headers.get("Retry-After", "0")))
                 except ValueError:
                     pass
-                LOG.warning("massive_retry", http_status=code, wait_seconds=min(delay, 300))
+                logger.warning("massive_retry", http_status=code, wait_seconds=min(delay, 300))
                 await asyncio.sleep(min(delay, 300))
                 continue
             if code != 200:

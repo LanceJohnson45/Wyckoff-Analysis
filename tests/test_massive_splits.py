@@ -14,7 +14,7 @@ from scripts.massive_us_daily import database_engine, refresh_splits, store_day
 from tests.test_massive_market import payload
 
 
-@pytest.mark.parametrize("event_timing", ["same_day", "overnight", "incomplete"])
+@pytest.mark.parametrize("event_timing", ["same_day", "overnight", "incomplete", "otc_extra"])
 def test_split_refresh_is_atomic_and_idempotent(monkeypatch, event_timing) -> None:
     """窗口内历史整段更新，SPY 不变，已处理拆股事件不再次发单股请求。"""
     dsn = os.getenv("MASSIVE_TEST_DSN")
@@ -24,6 +24,7 @@ def test_split_refresh_is_atomic_and_idempotent(monkeypatch, event_timing) -> No
     monkeypatch.setenv("PG_DSN", dsn)
     days = [date(2026, 12, 16), date(2026, 12, 17)]
     execution = days[-1] + timedelta(days=event_timing == "overnight")
+    start = days[0] - timedelta(days=event_timing == "otc_extra")
 
     class API:
         calls = 0
@@ -32,12 +33,15 @@ def test_split_refresh_is_atomic_and_idempotent(monkeypatch, event_timing) -> No
             if not aggregate:
                 return {"results": [{"id": "split-1", "ticker": "TSLA", "execution_date": str(execution)}]}
             self.calls += 1
-            return {
+            body = {
                 "results": [
                     {"o": 5, "h": 6, "l": 4, "c": 5.5, "v": 40.5, "vw": 5.25, "n": 7, "t": int(datetime.combine(day, time(0), ET).timestamp() * 1000)}
                     for day in (days[:-1] if event_timing == "incomplete" else days)
                 ]
             }
+            if event_timing == "otc_extra":
+                body["results"].append(dict(payload(start, "TSLA")["results"][0], otc=True))
+            return body
 
     async def exercise():
         engine = database_engine()
@@ -57,8 +61,8 @@ def test_split_refresh_is_atomic_and_idempotent(monkeypatch, event_timing) -> No
                     assert (await conn.scalars(select(BARS.c.close).where(BARS.c.symbol == "TSLA"))).all() == [11, 11]
                     assert (await conn.scalars(select(SPLITS.c.event_id))).all() == []
                 return
-            assert await refresh_splits(engine, api, days[0], days[-1], days[0], through=execution) == 1
-            assert await refresh_splits(engine, api, days[0], days[-1], days[0], through=execution) == 0
+            assert await refresh_splits(engine, api, start, days[-1], start, through=execution) == 1
+            assert await refresh_splits(engine, api, start, days[-1], start, through=execution) == 0
             assert api.calls == 1
             async with engine.connect() as conn:
                 prices = (await conn.execute(select(BARS.c.symbol, BARS.c.close))).all()

@@ -21,3 +21,5 @@ uv run --frozen --no-dev python scripts/massive_us_daily.py --daily --end-date 2
 产物在 `logs/massive_us/`，含控制台日志、覆盖报告、通知摘要和本次拉取的压缩原始响应。工作流上传报告和日志，保留 7 天。失败和成功沿用既有通知渠道。
 
 接口契约参考 [Daily Market Summary](https://massive.com/docs/rest/stocks/aggregates/daily-market-summary) 和 [Splits](https://massive.com/docs/rest/stocks/corporate-actions/splits)。
+
+拆股历史刷新仅覆盖该证券已经入库的交易日。单股范围接口返回的其他日期（例如证券转入 OTC 后的记录）不加入上市市场数据。若原有交易日缺失或返回的原有记录不合格，任务仍会失败并明确给出证券和异常日期。
