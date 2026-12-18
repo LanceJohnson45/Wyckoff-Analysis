@@ -57,11 +57,25 @@ settingsRoutes.post('/test-model', async (c) => {
       sample: result.text.slice(0, 40),
     })
   } catch (error) {
-    const status = error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number'
-      ? ` (HTTP ${error.statusCode})` : ''
-    return c.json({ ok: false, error: `模型连接失败${status}，请检查地址、密钥和模型 ID` }, 502)
+    // The private site's gateway replaces 502 JSON with an HTML error page.
+    return c.json({ ok: false, error: modelTestError(error) }, c.env.MODEL_FETCH ? 422 : 502)
   }
 })
+
+function modelTestError(error: unknown): string {
+  const status = error && typeof error === 'object' && 'statusCode' in error ? error.statusCode : undefined
+  if (typeof status !== 'number') return '未取得有效的模型响应，请检查公网 HTTPS 地址、接口协议和网络连接。'
+  const hints: Record<number, string> = {
+    400: '请检查接口协议和模型 ID。',
+    401: '密钥验证失败，请检查 API Key 和所属工作区。',
+    402: '请检查账户余额及所选计费入口。',
+    403: '请检查模型权限、套餐范围和使用限制。',
+    404: '请检查 Base URL 和模型 ID。',
+    429: '请求被限流或额度已用尽，请检查用量后再试。',
+  }
+  const hint = hints[status] ?? (status >= 500 ? '模型服务暂时不可用，请稍后重试。' : '请检查模型配置。')
+  return `模型服务返回 HTTP ${status}，${hint}`
+}
 
 settingsRoutes.post('/test-data-source', async (c) => {
   if (c.env.MARKET) {

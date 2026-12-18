@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MODEL_SCENES, readSceneModels, type SceneModels } from '@wyckoff/shared'
-import { buildCustomProviders, effectiveModel, invalidModelUrl, sameScenes } from '../settings-models'
+import { buildCustomProviders, effectiveModel, invalidModelUrl, openCodePlan, sameScenes } from '../settings-models'
 
 const route = { api_key: 'route-key', model: 'default', base_url: 'https://api.example.com/v1' }
 const openai = { api_key: 'openai-key', model: 'shared', base_url: 'https://openai.example.com/v1' }
@@ -31,6 +31,13 @@ describe('个人站模型设置', () => {
     expect(sameScenes(loaded, {})).toBe(false)
     expect(buildCustomProviders(saved, route, {}).__scenes).toEqual({ future: {} })
     expect(buildCustomProviders(saved, route).__scenes).toEqual(saved.__scenes)
+  })
+
+  it('distinguishes official OpenCode plans without redirecting third-party providers', () => {
+    expect(openCodePlan('https://opencode.ai/inference/openai/v1/')).toBe('payg')
+    expect(openCodePlan('https://opencode.ai/inference/go/openai/v1')).toBe('go')
+    expect(openCodePlan('https://opencode.ai.example.com/inference/openai/v1')).toBeUndefined()
+    expect(openCodePlan('https://opencode.ai/inference/anthropic/v1')).toBeUndefined()
   })
 
   it('地址允许默认值和公网 HTTPS，拒绝本机、HTTP 和非 443 端口', () => {

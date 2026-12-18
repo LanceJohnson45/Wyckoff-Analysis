@@ -26,7 +26,7 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 在 `/settings#model` 填写默认供应商的密钥、模型 ID 和可信公网 HTTPS 基址。OpenAI 兼容接口填到版本路径，例如 `https://models.example.org/v1`，服务端拼接 `/chat/completions`。Anthropic 兼容接口可填到 `/v1`，服务端补齐 `/v1/messages`。仅接受公网域名和标准 HTTPS 端口，拒绝地址中的账号、密码、查询参数、片段、私网解析和重定向。域名无需预先登记。请先核对地址，模型测试会将所选密钥发送给该服务并可能计费。订阅的可用范围以供应商规定为准。
 
-OpenCode Console 的 OpenAI 兼容基址按[官方文档](https://opencode.ai/docs/console/harnesses/)区分按量和 Go 套餐。站点向官方 `/inference/` 接口发送真实客户端标识 `wyckoff-research/1.0` 和会话标识。Go 要求典型编程助手流量，投研场景请先确认授权范围。
+OpenCode Console 的 OpenAI 兼容基址按[官方文档](https://opencode.ai/docs/console/harnesses/)区分按量和 Go 套餐。站点向官方 `/inference/` 接口发送真实客户端标识 `wyckoff-research/1.0` 和会话标识。Go 要求典型编程助手流量，投研场景请先确认授权范围。OpenAI 兼容面板会标出按量入口 `https://opencode.ai/inference/openai/v1`，点击「切换到 Go 地址」只将当前表单改为 `https://opencode.ai/inference/go/openai/v1`，保存后才生效。个人站 `/api/settings/test-model` 对模型调用失败返回 HTTP 422 和脱敏原因，提示里的 HTTP 码来自模型服务，避免反代用 HTML 替换错误详情。
 
 读盘室（含对话内工具）、单股分析、多股对抗和持仓诊断各选一个供应商。留空模型 ID 使用该供应商的模型，选择「跟随默认」则使用全局配置。一个密钥可配多个场景的不同模型。测试通过后仍需保存。场景覆盖保存在 `user_settings.custom_providers.__scenes`，只记录供应商与模型 ID，无需迁移。个人版调用失败不会换供应商重发。`GET /api/chat/config?scene=analysis` 查询本人场景，`POST /api/reports/{analysis|battle|portfolio}` 根据服务端保存的设置转发报告流，读盘室使用 `/api/chat`。该行为仅适用于个人 Node 站，公共 Worker 和行情代理保留原有限制。
 

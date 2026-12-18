@@ -27,6 +27,14 @@ export function effectiveModel(draft: ModelDraft, scene: ModelScene) {
   }
 }
 
+export const OPEN_CODE_GO_URL = 'https://opencode.ai/inference/go/openai/v1'
+
+export function openCodePlan(url: string) {
+  const base = url.trim().replace(/\/+$/, '')
+  if (base === OPEN_CODE_GO_URL) return 'go'
+  if (base === 'https://opencode.ai/inference/openai/v1') return 'payg'
+}
+
 export function invalidModelUrl(url: string) {
   return Boolean(url.trim()) && !isPublicModelUrl(url.trim())
 }

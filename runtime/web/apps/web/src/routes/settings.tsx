@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS } from '@wyckoff/shared'
 import { MODEL_SCENES, readSceneModels, type ModelScene, type Provider, type SceneModels } from '@wyckoff/shared'
 import {
-  buildCustomProviders, effectiveModel, invalidModelUrl, parseCustomProviders, sameScenes,
+  buildCustomProviders, effectiveModel, invalidModelUrl, openCodePlan, OPEN_CODE_GO_URL, parseCustomProviders, sameScenes,
   type ModelDraft, type ProviderConfig,
 } from '@/lib/settings-models'
 import { usePreferences } from '@/lib/preferences'
@@ -280,7 +280,10 @@ function useConnectivityTests(args: {
         body: JSON.stringify(payload),
       })
       const data = await response.json().catch(() => ({})) as { ok?: boolean; message?: string; error?: string }
-      if (!response.ok || data.ok !== true) throw new Error(data.error || t('settings.testFailed'))
+      if (!response.ok || data?.ok !== true) {
+        const fallback = t('settings.testFailed', { status: response.status })
+        throw new Error(typeof data?.error === 'string' && data.error ? data.error : fallback)
+      }
       const result = { ok: true, message: data.message || t('settings.testSuccess') }
       setTestResults((prev) => ({ ...prev, [target]: result }))
       showToast(result.message)
@@ -601,6 +604,7 @@ function ModelPanel(props: SceneProps & {
 }) {
   const { t } = usePreferences()
   const { chatProvider, configs, setChatProvider, updateConfig } = props
+  const plan = databaseMarket && openCodePlan(configs.openai?.base_url ?? '')
   return (
     <section className="space-y-5">
       {!databaseMarket && <PromoPanel icon={<Brain size={15} />} title={t('settings.modelConfig')} body={t('settings.oneRoutePromo')} href="https://www.1route.dev/register?aff=359904261" tone="indigo" />}
@@ -618,6 +622,11 @@ function ModelPanel(props: SceneProps & {
         {databaseMarket && <>
           <p className="text-xs leading-relaxed text-muted-foreground">{t('settings.sceneHint')}</p>
           <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-300">{t('settings.keySafety')}</p>
+          {plan && <div className="space-y-2 rounded-xl border border-border p-3 text-sm">
+            <p>OpenAI · {t(plan === 'go' ? 'settings.openCodeGo' : 'settings.openCodePayg')}</p>
+            {plan === 'payg' && <button type="button" className="min-h-11 rounded-lg border border-primary/30 px-3 text-primary"
+              onClick={() => updateConfig('openai', 'base_url', OPEN_CODE_GO_URL)}>{t('settings.switchGo')}</button>}
+          </div>}
           {MODEL_SCENES.map((scene) => <SceneRow key={scene} scene={scene} draft={props} />)}
         </>}
       </div>

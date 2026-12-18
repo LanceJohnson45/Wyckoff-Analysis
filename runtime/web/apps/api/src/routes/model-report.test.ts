@@ -68,6 +68,20 @@ describe('private model routing', () => {
     expect((await report('analysis', 'solo')).status).toBe(400)
     expect(send).not.toHaveBeenCalled()
   })
+  it.each([[401, '密钥'], [402, '余额'], [403, '权限'], [404, '模型 ID'], [429, '限流'], [503, '暂时不可用']] as const)(
+    'preserves provider HTTP %i in a safe test result even behind an HTML gateway', async (status, hint) => {
+      send.mockResolvedValueOnce(Response.json({ error: { message: 'private-secret', type: 'error' } }, { status }))
+      const response = await settingsRoutes.request('/test-model', {
+        method: 'POST', headers, body: JSON.stringify({ provider: 'openai', api_key: 'private-secret', model: 'solo', base_url: endpoint }),
+      }, env)
+      expect(response.status).toBe(422)
+      const result = await response.json() as { ok: boolean; error: string }
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain(`HTTP ${status}`)
+      expect(result.error).toContain(hint)
+      expect(result.error).not.toContain('private-secret')
+    },
+  )
   it('keeps hosted checks restricted, accepts a personal public endpoint and rejects private URLs', async () => {
     const test = (base_url: string, personal = true) => settingsRoutes.request('/test-model', {
       method: 'POST', headers, body: JSON.stringify({ provider: 'openai', api_key: 'test', model: 'solo', base_url }),
