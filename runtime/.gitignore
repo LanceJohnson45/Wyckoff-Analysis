@@ -1,0 +1,119 @@
+.DS_Store
+.idea/
+.vscode/
+!.vscode/
+.vscode/*
+!.vscode/launch.json
+.pnpm-store/
+.codex/
+.agents/*
+!.agents/skills/
+!.agents/skills/**
+
+.venv/
+venv/
+ENV/
+env/
+
+__pycache__/
+*.py[cod]
+*.so
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.tsbuildinfo
+
+pip-wheel-metadata/
+dist/
+build/
+*.egg-info/
+
+data/*.csv
+# data/stock_list_cache.json
+data/trade_dates_cache.json
+data/sector_map_cache.json
+data/market_cap_cache.json
+data/float_share_cache.json
+data/concept_map_cache.json
+data/concept_heat_cache.json
+data/ths_hot_events_cache.json
+data/dynamic_policy_themes_cache.json
+data/concept_heat_history.json
+data/funnel_snapshots/*
+!data/funnel_snapshots/.gitkeep
+data/strategy_shadow/
+logs/
+artifacts/
+tmp/
+# 盘前/复盘脚本的本地产出目录,和 artifacts/ 同类:每天重生成,不进仓库。
+reports/
+# 另一个本地工具(workbuddy)的笔记目录,跟本仓库代码无关,别误提交。
+.workbuddy/
+*.csv
+*.xlsx
+*.xls
+
+# Local secrets and machine-specific config. Keep templates such as
+# .env.example and *.example.yml tracked for open-source setup.
+.env
+.env.*
+!.env.example
+.envrc
+*.local
+*.local.json
+*.local.yml
+*.local.yaml
+*.secret
+*.secret.json
+*.secret.yml
+*.secret.yaml
+*.secrets
+*.secrets.json
+*.secrets.yml
+*.secrets.yaml
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+wyckoff.json
+wyckoff.local.json
+config/private/
+config/secrets/
+config/profiles/*.local.yml
+config/profiles/*.local.yaml
+config/profiles/*private*.yml
+config/profiles/*private*.yaml
+
+# Local runtime state and personal workspaces.
+*.db
+*.sqlite
+*.sqlite3
+.wyckoff/
+.claude/settings.local.json
+.claude/plans/
+
+# 回测/eval 证据不得入库；CI 可在此目录写 artifact，结论请开 GitHub Issue。
+docs/evidence/
+
+# 回测产物与快照缓存（体积大，本地生成即可）
+analysis/backtest/
+analysis/
+.openclaw/
+test-results/
+.traces/
+wiki_repo_new/
+
+# Electron 桌面端依赖
+desktop/node_modules/
+desktop/dist/
+
+# 打包构建环境（本地生成，100M+，勿入库）
+.build-venv/
+
+# build/ 那条通用规则会误伤 electron-builder 的签名配置目录 ——
+# entitlements 是必须入库的配置，不是产物。
+!desktop/build/
+!desktop/build/**

@@ -1,0 +1,112 @@
+name: Gate Alpha Eval
+
+# 门槛层 alpha 检验：L3 题材共振 + 止损参考价陈旧度。
+# 首轮（2026-08-20，130 个交易日 / 107 万行行情）：
+#   题材共振 topN=5（生产值）差值 -0.59pct，越热越差；放宽到 topN=20 才转正 +0.14pct。
+#   止损各偏离档超额 -0.40 / -0.42 / -0.22 / +0.05，前三档为负说明止损触发后确实继续跑输。
+# 两条都未落到参数改动：题材层增益小于单次往返成本 0.202%；止损仅最陈旧档轻微为正。
+# 每周重跑的意义在于让这两个结论跨越更多行情段后再判，而不是靠单段拍板。
+#
+# 第三节（L3 硬过滤）量的是**生产那道闸**：两侧成员直接读 trace 的 l3_eligible，不像
+# 题材层那样用「行业动量 topN」当代理。它依赖 wyckoff_funnel 的 artifact，取不到就整节
+# 跳过，题材层与止损层照跑——artifact 有 90 天保留期，这一节的窗口只会短不会错。
+on:
+  # 170+ 交易日同动量互换检验结论已稳定，且单层门槛评估已由 backtest_grid.yml 的六周期 gate_baseline 取代；
+  # #567 已确认不再对 L2/L3 门槛做参数微调，停用周六定时调度，保留 workflow_dispatch 备查。
+  # schedule:
+  #   - cron: "40 2 * * 6"
+  workflow_dispatch:
+    inputs:
+      horizon:
+        description: "前瞻交易日数(题材层与止损层用;L3 那一节自带持有期网格)"
+        default: "5"
+      max_artifacts:
+        description: "回溯多少次漏斗运行取 trace"
+        default: "40"
+
+concurrency:
+  group: gate-alpha-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # 下载 wyckoff_funnel 的 artifact 取 review trace,L3 那一节要用。
+  actions: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUNBUFFERED: "1"
+      # 只读行情与行业映射，不写库；故不设 WYCKOFF_WRITE_CONTEXT。
+      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+      TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+      FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+      TZ: Asia/Shanghai
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Collect production review traces
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_MAX_ARTIFACTS: ${{ github.event.inputs.max_artifacts || '40' }}
+          TRACE_DIR: ${{ github.workspace }}/gate-alpha-traces
+        run: |
+          set -euo pipefail
+          mkdir -p "$TRACE_DIR"
+          listing="$RUNNER_TEMP/funnel-runs.txt"
+          # 按 workflow 直接列 run(一次调用,实测 2.3s)。不要改成遍历
+          # `actions/artifacts?per_page=100`——仓库里近 6000 份 artifact,--paginate 要走
+          # 60 页、实测 50s。也不要按 conclusion 过滤:漏斗 failure 的 run 因为
+          # if: always() 照样上传,里面的 trace 是完整的,失败多发生在 trace 落盘之后。
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/wyckoff_funnel.yml/runs?branch=${GITHUB_REF_NAME}&per_page=${IN_MAX_ARTIFACTS}" \
+            --jq '.workflow_runs[].id' \
+            > "$listing"
+
+          scanned=0
+          while read -r run_id; do
+            test -n "$run_id" || continue
+            scanned=$((scanned + 1))
+            # 每次 run 解到自己的子目录,**不要**平铺 cp 到一处。同一交易日可能有多份
+            # trace(漏斗当天重跑),实测 2026-08-24 三份里 L3 分别是 732/732/449——
+            # 同一个 config_digest,数却不一样。平铺 `cp -n` 保留哪一份取决于 find 的
+            # 顺序,同一批证据能跑出两个数。这里全留着,由 latest_trace_per_date 按
+            # generated_at 定夺。
+            if ! gh run download "$run_id" --dir "$TRACE_DIR/${run_id}" --pattern 'daily-job-artifacts-*' >/dev/null 2>&1; then
+              rm -rf "$TRACE_DIR/${run_id}"
+              continue
+            fi
+          done < "$listing"
+
+          files="$(find "$TRACE_DIR" -type f -name 'review_trace_*.json.gz' | wc -l | tr -d ' ')"
+          echo "[gate-alpha] 扫描 ${scanned} 次漏斗运行,收集到 ${files} 份 trace(含同日重跑)"
+          echo "TRACE_DIR=${TRACE_DIR}" >> "$GITHUB_ENV"
+
+      - name: Evaluate gate alpha
+        run: |
+          # trace 取不到就不传 --trace-dir,脚本跳过 L3 那一节继续跑题材层与止损层。
+          # 那一节是增量,不该让它的缺失拖挂整个任务。
+          python scripts/evaluate_gate_alpha.py \
+            --horizon "${{ github.event.inputs.horizon || '5' }}" \
+            --trace-dir "${TRACE_DIR:-}"
+
+      - name: Upload evidence
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gate-alpha-evidence
+          path: docs/evidence/gate_alpha_h*.json
+          if-no-files-found: warn

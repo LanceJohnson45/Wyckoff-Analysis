@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feature/visible]
+    paths:
+      - "**.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "scripts/quality_gate.py"
+      - "scripts/check_pr_policy.py"
+      - "scripts/check_workflow_hygiene.py"
+      - "scripts/check_dependency_hygiene.py"
+      - ".metrics/**"
+      - ".github/workflows/**"
+      - "web/**"
+  pull_request:
+    branches: [main, feature/visible]
+    paths:
+      - "**.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "scripts/quality_gate.py"
+      - "scripts/check_pr_policy.py"
+      - "scripts/check_workflow_hygiene.py"
+      - "scripts/check_dependency_hygiene.py"
+      - ".metrics/**"
+      - ".github/workflows/**"
+      - "web/**"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        # 钉版本：与 pyproject `[dev]` / pre-commit 对齐。0.16 起会格式化 Markdown
+        # 代码块，升级时需同步 `ruff format` 全仓（含 docs）。
+        run: python -m pip install "ruff==0.16.2"
+      - name: Ruff lint
+        run: ruff check .
+      - name: Ruff format
+        run: ruff format --check .
+
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Function length and LOC trend
+        run: python scripts/quality_gate.py --ci
+
+  workflow-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install workflow parser
+        run: python -m pip install pyyaml
+      - name: Check workflow hygiene
+        run: python scripts/check_workflow_hygiene.py
+
+  dependency-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Check dependency hygiene
+        run: python scripts/check_dependency_hygiene.py
+
+  pr-policy:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      # 从 API 现取 body，而不是读 event payload：payload 是事件发生那一刻的快照，且
+      # pull_request 默认不监听 edited，于是「改 body 修不好 body 策略失败」——只能靠再推一个
+      # 提交才能刷新。event-path 仍要传，dependabot 判定需要 sender。
+      - name: Collect PR body and changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr view "$PR_NUMBER" --json files --jq '.files[].path' > /tmp/pr-changed-files.txt
+          gh pr view "$PR_NUMBER" --json body --jq '.body' > /tmp/pr-body.md
+      - name: Validate PR body and file policy
+        run: |
+          python scripts/check_pr_policy.py --body-file /tmp/pr-body.md \
+            --event-path "$GITHUB_EVENT_PATH" --changed-files-file /tmp/pr-changed-files.txt
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,mcp]" coverage
+      - name: Py compile all modules
+        run: python -m py_compile $(find agents cli core integrations scripts tools utils -name "*.py")
+      - name: Run tests with coverage
+        run: |
+          python -m coverage erase
+          python -m coverage run -m pytest tests/ -x -q
+          python -m coverage report
+          python -m coverage json -o coverage.json
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-report-${{ github.run_number }}
+          path: coverage.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  smoke-dry-run:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Sanity imports
+        run: python -c "import akshare; import pandas; import google.genai; print('OK')"
+      - name: Daily job dry-run
+        run: python scripts/daily_job.py --dry-run
+        env:
+          FEISHU_WEBHOOK_URL: "https://example.com"
+          GEMINI_API_KEY: "fake-key-for-dry-run"
+          EFFICIENCY_API_KEY: "fake-key-for-dry-run"
+          EFFICIENCY_MODEL: "fake-model-for-dry-run"
+          EFFICIENCY_BASE_URL: "https://example.com/v1"
+
+  web-check:
+    runs-on: ubuntu-latest
+    if: contains(toJSON(github.event.commits.*.modified), 'web/') || contains(toJSON(github.event.commits.*.added), 'web/') || github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      # 刻意留在 v4 线，只把补丁提到 4.4.0（那一版才带 Node 24 运行时）。
+      #
+      # v6 是为 pnpm v11 做的破坏性变更，而我们锁 pnpm 10.33.2
+      # （与 web/package.json 的 packageManager 字段对齐）。上游 README 也写着
+      # v4「remains the action to use for installing pnpm v10 and older」。
+      # 另外这个 action 已被 pnpm/setup 取代 —— 等真要上 pnpm 11 时一并迁移，
+      # 不在这次「消 Node 20 废弃警告」的改动里混进去。
+      - uses: pnpm/action-setup@v4.4.0
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: TypeScript check
+        run: pnpm -r exec tsc --noEmit
+        working-directory: web
+      - name: Run web tests
+        run: pnpm --filter @wyckoff/web test
+        working-directory: web
+      - name: Run API tests
+        run: pnpm --filter @wyckoff/api test
+        working-directory: web
+      - name: Build Pages compatibility functions
+        run: >-
+          pnpm --filter @wyckoff/api exec wrangler pages functions build
+          "$GITHUB_WORKSPACE/web/functions"
+          --project-directory "$GITHUB_WORKSPACE/web"
+          --outdir "$RUNNER_TEMP/wyckoff-pages-functions"
+        working-directory: web

@@ -1,0 +1,2210 @@
+name: Backtest Grid
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "回测时期（优先；选 custom 时用 start/end）"
+        required: true
+        type: choice
+        options:
+          - "all_defined"
+          - "recent_2m"
+          - "recent_6m"
+          - "bull_2020"
+          - "bear_2022"
+          - "sideways_2023"
+          - "volatile_2024"
+          - "bull_2025"
+          - "custom"
+        default: "all_defined"
+      start:
+        description: "自定义起始日期 (YYYY-MM-DD)，仅 period=custom 时生效"
+        required: false
+        default: ""
+      end:
+        description: "自定义结束日期 (YYYY-MM-DD)，仅 period=custom 时生效"
+        required: false
+        default: ""
+      entry_price_mode:
+        description: "入场成交价：open=T+1开盘（当前默认）；close=T+1收盘；tail_1455=T+1 14:55分钟线价"
+        required: true
+        type: choice
+        options:
+          - "open"
+          - "close"
+          - "tail_1455"
+        default: "open"
+      pending_mode:
+        description: "信号确认口径：only=仅跨日确认后信号，与实盘 Step4 confirmed 一致（默认）；both=额外纳入未确认延迟信号；off=跳过确认，当日信号次日直接开盘价买入（仅研究对照，不代表实盘表现）"
+        required: true
+        type: choice
+        options:
+          - "only"
+          - "both"
+          - "off"
+        default: "only"
+      execution_regime_gate:
+        description: "新开仓水温闸门：live=实盘一致；off=研究对照；neutral_only=仅中性"
+        required: true
+        type: choice
+        options:
+          - "live"
+          - "off"
+          - "neutral_only"
+        default: "live"
+      hypothesis_id:
+        description: "可选：关联本次回测证据的研究假设 ID（hyp_*）"
+        required: false
+        default: ""
+      run_strategy_compare:
+        description: "复跑已完成的 A/M/P 仓位消融（默认关闭，仅用于手动复现历史证据）"
+        required: false
+        type: boolean
+        default: false
+      pit_turnover:
+        description: "快照按日期键取 Tushare 原生换手并严格校验（默认关闭；开启后 EVR 换手下限才在回放里生效）"
+        required: false
+        type: boolean
+        default: false
+      live_ablation_variants:
+        description: "按需运行 live 基线独立台账消融组（如 live,I；加 only: 前缀则仅跑消融跳过常规网格）"
+        required: false
+        default: ""
+
+concurrency:
+  group: backtest-grid-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BT_START: ${{ inputs.start }}
+  BT_END: ${{ inputs.end }}
+  BT_TOP_N: "1"
+  BT_BOARD: "all"
+  BT_SAMPLE_SIZE: "0"
+  BT_TRADING_DAYS: "320"
+  BT_ENTRY_PRICE_MODE: ${{ inputs.entry_price_mode || 'open' }}
+  BT_PENDING_MODE: ${{ inputs.pending_mode || 'only' }}
+  BT_EXECUTION_REGIME_GATE: ${{ inputs.execution_regime_gate || 'live' }}
+  BT_INITIAL_CASH: "100000"
+  BT_MAX_POSITIONS: "4"
+  # confirmed-only 下 confirmation_only 与 slot_equal_4 等价，默认网格不重复计算。
+  BT_PORTFOLIO_STYLES: "slot_equal_4,probe_add,trend_pyramid,concentrated_swap"
+  BT_COMMISSION_RATE: "0.0002"
+  BT_MIN_COMMISSION: "5"
+  BT_STAMP_DUTY_RATE: "0.0005"
+  BT_TRANSFER_FEE_RATE: "0.00001"
+  # 回测这条链固定 off,不跟 vars/secrets 走,也不跟实盘漏斗同源——这里是刻意的分叉:
+  #
+  # 1) load_attribution_policy_snapshot 不收 as_of,拿的永远是**当前最新**那份归因报告。
+  #    用它跑 bull_2020 就是拿今天的结论去指导六年前的选股,是前视。
+  # 2) strategy_attribution_reports 最早只有 2026-06-16,历史窗口根本没有同日期的报告,
+  #    按回测日期回溯这件事不是不方便,是做不到。
+  # 3) 这个 workflow 也没有注入任何 Supabase 变量,读取本来就会失败被 except 吞掉。
+  #    留 shadow 只会让报表写「未启用」并挂一个谁都消不掉的待查。
+  #
+  # 想量归因调权的增量,得先给快照加 as_of 并攒够按日期可回溯的报告,那是另一件事。
+  FUNNEL_DYNAMIC_POLICY: "off"
+  FUNNEL_DYNAMIC_POLICY_HORIZON: "5"
+  STRATEGY_ATTRIBUTION_MAX_AGE_DAYS: "7"
+  # 由 pit_turnover 输入控制。关闭时快照不带换手合同,回放保持原口径:丢弃 turnover 列,
+  # EVR 换手下限不生效。理由见 workflows/backtest_data.py 的 load_snapshot_hist_map。
+  BACKTEST_REQUIRE_PIT_TURNOVER: ${{ inputs.pit_turnover && '1' || '0' }}
+  # 策略配置放在 workflow 级:grid、strategy_compare、三个 baseline 和 notify 读同一份。
+  # 此前只有 grid 有全套,strategy_compare 一条都没有,落到代码默认集后 NEUTRAL 放行、
+  # BEAR_REBOUND 禁买,方向与实盘相反;notify 的 production_gate 也曾漏过(run 40340681002)。
+  FUNNEL_AI_SELECTION_MODE: "tradeable_l4"
+  FUNNEL_AI_TOTAL_CAP: "8"
+  FUNNEL_AI_MAX_PER_SECTOR: "2"
+  FUNNEL_AI_RISK_ON_TREND: "5"
+  FUNNEL_AI_RISK_ON_ACCUM: "1"
+  FUNNEL_LOSS_GUARD_RISK_ON_PRE5_RET: "35.0"
+  # 与生产对齐：BEAR_REBOUND 放开（超额 +4.08pct），PANIC_REPAIR 拆出并保持 0（-4.09pct）。
+  FUNNEL_AI_BEAR_REBOUND_TREND: "5"
+  FUNNEL_AI_BEAR_REBOUND_ACCUM: "1"
+  FUNNEL_AI_PANIC_REPAIR_TREND: "0"
+  FUNNEL_AI_PANIC_REPAIR_ACCUM: "0"
+  FUNNEL_AI_RISK_OFF_TREND: "0"
+  FUNNEL_AI_RISK_OFF_ACCUM: "0"
+  FUNNEL_AI_NEUTRAL_TREND: "5"
+  FUNNEL_AI_NEUTRAL_ACCUM: "1"
+
+  # 与实盘漏斗对齐的判定类配置。回测 live 闸门现直接读 STEP4_BUY_BLOCK_REGIMES /
+  # STEP4_BUY_ALLOW_REGIMES（见 core/backtest_config._live_buy_block_regimes），
+  # 此前用硬编码集合，方向与实盘恰好相反：回测禁 BEAR_REBOUND/RISK_ON 而放行 NEUTRAL，
+  # 实盘正相反，导致两者成交的交易日几乎不重叠。
+  # 允许用 repository variable 覆盖，便于运维调参而不必改代码。
+  STEP4_BUY_BLOCK_REGIMES: ${{ vars.STEP4_BUY_BLOCK_REGIMES || 'UNKNOWN,NEUTRAL,PANIC_REPAIR,RISK_OFF,CRASH,BLACK_SWAN' }}
+  # fallback 必须与生产两个 workflow 保持一致（当前 BEAR_REBOUND）。
+  # PR #305 把 RISK_ON 移出豁免时漏改此处，导致 run 32537955220 的回测仍放行 RISK_ON
+  # 并产生 6 笔成交（胜率 16.7%、均收 -5.03%），与实盘口径不符。
+  STEP4_BUY_ALLOW_REGIMES: ${{ vars.STEP4_BUY_ALLOW_REGIMES || 'BEAR_REBOUND' }}
+  # 降档档在回测里必须同样可买且同样限 1 只，否则量的不是即将上线的闸门：
+  # 能不能买由 _live_buy_block_regimes 决定，买多少由 _limit_probe_only_selection 决定。
+  STEP4_BUY_PROBE_REGIMES: ${{ vars.STEP4_BUY_PROBE_REGIMES || '' }}
+  STEP4_BLOCK_BUY_SIGNAL_TYPES: ${{ vars.STEP4_BLOCK_BUY_SIGNAL_TYPES || '' }}
+  FUNNEL_DEFENSIVE_FORCE_QUOTA: "1"
+  FUNNEL_MAX_STRUCTURE_STOP_PCT: "12.0"
+  FUNNEL_THEME_RADAR_PROMOTE_CAP: "2"
+  FUNNEL_L2_BYPASS_AI_ENABLED: "0"
+  FUNNEL_STRATEGIC_L2_BYPASS_AI_CAP: "2"
+
+jobs:
+  # ────────────────────────────────────────────────
+  # Phase 0: 解析按需 live 基线消融输入，生成动态矩阵与跳过开关
+  # ────────────────────────────────────────────────
+  prepare_ablation:
+    name: Prepare live ablation plan
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.plan.outputs.enabled }}
+      ablation_only: ${{ steps.plan.outputs.ablation_only }}
+      variants_csv: ${{ steps.plan.outputs.variants_csv }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build live ablation matrix
+        id: plan
+        env:
+          RAW_LIVE_ABLATION: ${{ inputs.live_ablation_variants || '' }}
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os
+          from workflows.backtest_strategy_variants import parse_live_ablation_spec
+
+          raw = os.environ.get("RAW_LIVE_ABLATION", "")
+          input_period = (os.environ.get("INPUT_PERIOD") or "recent_6m").strip()
+          ablation_only, variants = parse_live_ablation_spec(raw)
+          if input_period == "all_defined":
+              periods = ["bull_2025", "volatile_2024", "sideways_2023", "bear_2022", "bull_2020", "recent_6m"]
+          elif input_period == "custom":
+              periods = ["custom"]
+          else:
+              periods = [input_period]
+          enabled = bool(variants)
+          include = (
+              [{"period_key": period, "variant": variant} for period in periods for variant in variants]
+              if enabled
+              else [{"period_key": "recent_6m", "variant": "live"}]
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"enabled={'true' if enabled else 'false'}\n")
+              fh.write(f"ablation_only={'true' if (enabled and ablation_only) else 'false'}\n")
+              fh.write(f"variants_csv={','.join(variants)}\n")
+              fh.write(f"matrix={json.dumps({'include': include}, separators=(',', ':'))}\n")
+          PYEOF
+
+  # ────────────────────────────────────────────────
+  # Phase 1: 单 job 拉取全量数据，导出快照 artifact
+  # 解决 tushare IP 限制（最多2个）和频率限制（500次/分钟）
+  # ────────────────────────────────────────────────
+  fetch:
+    name: Fetch snapshot (${{ matrix.period_key }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        period_key: [recent_2m, recent_6m, bull_2020, bear_2022, sideways_2023, volatile_2024, bull_2025]
+    env:
+      PYTHONUNBUFFERED: "1"
+      TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+      TICKFLOW_BASE_URL: ${{ secrets.TICKFLOW_BASE_URL }}
+      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+      TZ: Asia/Shanghai
+      BACKTEST_SNAPSHOT_WORKERS: "6"
+      BACKTEST_FETCH_PIT_TURNOVER: ${{ inputs.pit_turnover && '1' || '0' }}
+      TUSHARE_RATE_LIMIT: ${{ inputs.pit_turnover && '200' || '400' }}
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+        run: |
+          MATRIX_PERIOD="${{ matrix.period_key }}"
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "BT_PERIOD_ACTIVE=${ACTIVE}" >> "$GITHUB_ENV"
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            echo "BT_PERIOD_KEY=${MATRIX_PERIOD}" >> "$GITHUB_ENV"
+            echo "period_key=${MATRIX_PERIOD}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          else
+            PERIOD="$MATRIX_PERIOD"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            # recent_6m (default)
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Fetch data snapshot
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -u scripts/backtest_snapshot_fetch.py \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            --output-dir snapshot_data
+
+      - name: Upload snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/*
+          retention-days: 3
+
+  # ────────────────────────────────────────────────
+  # Phase 2: 并行 job 读快照做回测（无需网络拉取）
+  # 每个时期只生成一次信号台账，再复用到全部退出参数格，避免重复运行全市场漏斗。
+  # ────────────────────────────────────────────────
+  grid:
+    name: Grid ${{ matrix.period_key }} shared signals
+    runs-on: ubuntu-latest
+    needs: [fetch, prepare_ablation]
+    if: needs.prepare_ablation.outputs.ablation_only != 'true'
+    strategy:
+      fail-fast: false
+      # 六个周期各自独立、互不依赖，全部并行即可。此前 max-parallel: 4 会让
+      # all_defined 分两轮执行，墙钟时间接近翻倍。
+      max-parallel: 6
+      # 2026-09-09 补 hold=2/3 与 hold=5 的止损档:此前参数格只覆盖 5/10/15 天,
+      # 而 5 天只有无退出基线,2~3 天完全没测 —— 实际持有期是 2~10 天不固定,
+      # 于是短持有段既无收益读数也无止损读数,报表里"N天最佳"从 5 天起跳。
+      # 同一周期的所有单元共用一份信号台账(workflows/backtest.py 复用 ledger),
+      # 新增单元只多跑退出重放;台账按最小 hold 建,min 5→2 只多算 3 个交易日。
+      matrix:
+        include:
+          - period_key: recent_2m
+            grid_cells: "5:0:0:0,10:0:0:0,10:-7:0:0,15:-8:18:0,20:-8:0:-5"
+          - period_key: recent_6m
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+          - period_key: bull_2020
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+          - period_key: bear_2022
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+          # 2026-08-08 补齐：这两个周期此前只有 fetch 快照、grid 矩阵无对应条目，
+          # 导致 all_defined 实际只跑 4 个周期，parameter_stability 因覆盖不足
+          # 反复判 review。补上后震荡市与高波动市才纳入跨周期稳健性判定。
+          - period_key: sideways_2023
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+          - period_key: volatile_2024
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+          # 2026-08-21 补齐 bull_2025：此前 5 个时期覆盖 61% 交易日，2025 全年（243 日、
+          # 上证 +21.6%、创业板 +55.5%、振幅 30.1%）完全落在空档里，而它是最近的完整年度、
+          # 市场结构最接近当前。
+          - period_key: bull_2025
+            grid_cells: "2:0:0:0,3:0:0:0,3:-5:0:0,5:0:0:0,5:-5:0:0,5:-8:0:0,10:0:0:0,10:-5:0:0,10:-7:0:0,10:-8:0:0,15:-5:0:0,15:-7:0:0,15:-8:0:0,10:-5:0:-8,10:-8:0:-8,10:-8:0:-8:5,10:-8:0:-8:7"
+    env:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+      TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+      TICKFLOW_BASE_URL: ${{ secrets.TICKFLOW_BASE_URL }}
+
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+        run: |
+          MATRIX_PERIOD="${{ matrix.period_key }}"
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "BT_PERIOD_ACTIVE=${ACTIVE}" >> "$GITHUB_ENV"
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            echo "BT_PERIOD_KEY=${MATRIX_PERIOD}" >> "$GITHUB_ENV"
+            echo "period_key=${MATRIX_PERIOD}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          else
+            PERIOD="$MATRIX_PERIOD"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          elif [ "$PERIOD" = "recent_6m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          else
+            # 显式失败而非静默兜底：此前 sideways_2023/volatile_2024 在本 job 缺少
+            # 日期分支，落到"近 6 个月"默认值，于是拿 2026 的日期去查 2023 的快照，
+            # 报"回测区间交易日过少(0)"且看不出原因。矩阵新增周期必须同步这里。
+            echo "::error::未知周期 ${PERIOD}：grid job 缺少日期分支，请同步补充"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      - name: Run grid backtest cell
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRID_CELLS="${{ matrix.grid_cells }}"
+          OUT_ROOT="analysis/backtest_grid_actions/${BT_PERIOD_KEY}"
+          echo "OUT_ROOT=${OUT_ROOT}" >> "${GITHUB_ENV}"
+          mkdir -p "${OUT_ROOT}"
+          echo "[grid] period=${BT_PERIOD_KEY} cells=${GRID_CELLS}"
+          # 实盘漏斗不做大盘水温比例截断；回测保持同口径，避免额外砍掉候选。
+          python -u -m scripts.backtest_runner \
+            --start "${BT_START}" \
+            --end "${BT_END}" \
+            --hold-days 10 \
+            --top-n "${BT_TOP_N}" \
+            --board "${BT_BOARD}" \
+            --sample-size "${BT_SAMPLE_SIZE}" \
+            --trading-days "${BT_TRADING_DAYS}" \
+            --abc-filter \
+            --entry-price-mode "${BT_ENTRY_PRICE_MODE}" \
+            --cash-portfolio \
+            --initial-cash "${BT_INITIAL_CASH}" \
+            --max-positions "${BT_MAX_POSITIONS}" \
+            --portfolio-styles "${BT_PORTFOLIO_STYLES}" \
+            --commission-rate "${BT_COMMISSION_RATE}" \
+            --min-commission "${BT_MIN_COMMISSION}" \
+            --stamp-duty-rate "${BT_STAMP_DUTY_RATE}" \
+            --transfer-fee-rate "${BT_TRANSFER_FEE_RATE}" \
+            --exit-mode sltp \
+            --stop-loss 0 \
+            --take-profit 0 \
+            --sltp-priority stop_first \
+            --pending-mode "${BT_PENDING_MODE}" \
+            --execution-regime-gate "${BT_EXECUTION_REGIME_GATE}" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --grid-cells "${GRID_CELLS}" \
+            --grid-prefix "backtest-grid-${BT_PERIOD_KEY}" \
+            --output-dir "${OUT_ROOT}" \
+            | tee "${OUT_ROOT}/run.log"
+
+      - name: Upload artifacts
+        if: always() && steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-grid-${{ steps.period.outputs.period_key }}-${{ github.run_number }}
+          path: ${{ env.OUT_ROOT }}/**
+          retention-days: 7
+          if-no-files-found: warn
+
+  # ────────────────────────────────────────────────
+  # Phase 2b: 固定退出参数，共享信号台账验证 A/M/P 仓位权重
+  # ────────────────────────────────────────────────
+  strategy_compare:
+    name: Strategy ${{ matrix.period_key }} / ${{ matrix.variant_set }}
+    if: ${{ inputs.run_strategy_compare }}
+    runs-on: ubuntu-latest
+    needs: fetch
+    env:
+      # 同上:整条回测链都不接归因报告,理由见文件头 FUNNEL_DYNAMIC_POLICY 那段注释。
+      FUNNEL_DYNAMIC_POLICY: "off"
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        period_key: [recent_2m, recent_6m, bull_2020, bear_2022, sideways_2023, volatile_2024, bull_2025]
+        # amp  = A,M,P 共享一次信号台账（三者只改入场仓位权重，故可复用）
+        # calib = 仅变体 I（calibrate_confirmed_score），必须独立算台账
+        variant_set: [amp, calib]
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+        run: |
+          MATRIX_PERIOD="${{ matrix.period_key }}"
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            exit 0
+          fi
+          PERIOD="$MATRIX_PERIOD"
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      - name: Resolve strategy variant args
+        if: steps.period.outputs.active == 'true'
+        env:
+          VARIANT_SET: ${{ matrix.variant_set }}
+        run: |
+          if [ "$VARIANT_SET" = "calib" ]; then
+            echo "STRATEGY_VARIANT_ARGS=--strategy-variant I" >> "$GITHUB_ENV"
+            echo "STRATEGY_RUN_SUBDIR=backtest-strategy-${BT_PERIOD_KEY}-I" >> "$GITHUB_ENV"
+          else
+            echo "STRATEGY_VARIANT_ARGS=--strategy-variants A,M,P --strategy-prefix backtest-strategy-${BT_PERIOD_KEY}" >> "$GITHUB_ENV"
+            echo "STRATEGY_RUN_SUBDIR=" >> "$GITHUB_ENV"
+          fi
+
+      # --strategy-variants（复数）会复用一次信号台账，因此只能放"仅改入场仓位
+      # 权重"的变体（A/M/P）。变体 I 启用 calibrate_confirmed_score，改的是确认分、
+      # 会改变台账本身，塞进复数参数会被 backtest.py 的护栏拒绝
+      # （「复用信号台账的策略组只能改变入场仓位权重」）。故 I 走 --strategy-variant
+      # （单数）单独算一次台账，与 amp 组分属不同 matrix 分片，产物也分开命名。
+      # A 组基线在 amp 分片里，故 A vs I 的差值即校准的净效应。改变候选集合的新变体
+      # （如 2026-09 的两轨制 J）同样要走独立分片；J 六窗口三胜三负未晋级后已删除。
+      #
+      # 单数分片的产物必须落在 backtest-strategy-<period>-<variant>/ 子目录：汇总脚本
+      # build_backtest_strategy_comparison 按该目录名识别周期与组别，直接写在 artifact
+      # 根目录（如 ...-calib-<run>/summary.md）会被静默跳过，报表里就永远缺这一组。
+      #
+      # 注意：shell 续行(\)之间不能插注释，否则命令被截断、后续参数全部丢失
+      # （2026-08-09 曾因此丢掉 --snapshot-dir，回测转为实时拉数据而被限流）。
+      - name: Run strategy ablation cell
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="analysis/backtest_strategy_actions"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          RUN_DIR="${OUT_DIR}${STRATEGY_RUN_SUBDIR:+/${STRATEGY_RUN_SUBDIR}}"
+          mkdir -p "$RUN_DIR"
+          python -u -m scripts.backtest_runner \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --hold-days 15 \
+            --top-n "$BT_TOP_N" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            $STRATEGY_VARIANT_ARGS \
+            --abc-filter \
+            --entry-price-mode "$BT_ENTRY_PRICE_MODE" \
+            --cash-portfolio \
+            --initial-cash "$BT_INITIAL_CASH" \
+            --max-positions "$BT_MAX_POSITIONS" \
+            --portfolio-styles slot_equal_4 \
+            --commission-rate "$BT_COMMISSION_RATE" \
+            --min-commission "$BT_MIN_COMMISSION" \
+            --stamp-duty-rate "$BT_STAMP_DUTY_RATE" \
+            --transfer-fee-rate "$BT_TRANSFER_FEE_RATE" \
+            --exit-mode sltp \
+            --stop-loss -8 \
+            --take-profit 18 \
+            --sltp-priority stop_first \
+            --pending-mode "$BT_PENDING_MODE" \
+            --execution-regime-gate "$BT_EXECUTION_REGIME_GATE" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --output-dir "$RUN_DIR" \
+            | tee "$OUT_DIR/run.log"
+
+      - name: Upload strategy artifact
+        if: always() && steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-strategy-${{ steps.period.outputs.period_key }}-${{ matrix.variant_set }}-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/**
+          retention-days: 30
+          if-no-files-found: error
+
+  # ────────────────────────────────────────────────
+  # Phase 2b-live: 按需运行基于 live 基线的独立信号台账消融分片
+  # ────────────────────────────────────────────────
+  live_ablation:
+    name: Live Ablation ${{ matrix.period_key }} / ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    needs: [fetch, prepare_ablation]
+    if: needs.prepare_ablation.outputs.enabled == 'true'
+    env:
+      FUNNEL_DYNAMIC_POLICY: "off"
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJson(needs.prepare_ablation.outputs.matrix) }}
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          MATRIX_PERIOD: ${{ matrix.period_key }}
+        run: |
+          PERIOD="$MATRIX_PERIOD"
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      - name: Run live ablation cell
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+          # Policy-only letters (I/F/G/H/M/P) must keep production FunnelConfig switches;
+          # classic A-relative all-off map would flip upthrust/creek off and poison live deltas.
+          STRATEGY_VARIANT_RELATIVE_TO: live
+        run: |
+          set -euo pipefail
+          OUT_DIR="analysis/backtest_strategy_actions"
+          RUN_DIR="${OUT_DIR}/backtest-strategy-${BT_PERIOD_KEY}-${VARIANT}"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_DIR"
+          python -u -m scripts.backtest_runner \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --hold-days 15 \
+            --top-n "$BT_TOP_N" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            --strategy-variant "$VARIANT" \
+            --abc-filter \
+            --entry-price-mode "$BT_ENTRY_PRICE_MODE" \
+            --cash-portfolio \
+            --initial-cash "$BT_INITIAL_CASH" \
+            --max-positions "$BT_MAX_POSITIONS" \
+            --portfolio-styles slot_equal_4 \
+            --commission-rate "$BT_COMMISSION_RATE" \
+            --min-commission "$BT_MIN_COMMISSION" \
+            --stamp-duty-rate "$BT_STAMP_DUTY_RATE" \
+            --transfer-fee-rate "$BT_TRANSFER_FEE_RATE" \
+            --exit-mode sltp \
+            --stop-loss -8 \
+            --take-profit 18 \
+            --sltp-priority stop_first \
+            --pending-mode "$BT_PENDING_MODE" \
+            --execution-regime-gate "$BT_EXECUTION_REGIME_GATE" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --output-dir "$RUN_DIR" \
+            | tee "$OUT_DIR/run.log"
+
+      - name: Upload live ablation artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-strategy-${{ steps.period.outputs.period_key }}-live-ablation-${{ matrix.variant }}-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/**
+          retention-days: 30
+          if-no-files-found: error
+
+  # ────────────────────────────────────────────────
+  # Phase 2c: 执行闸门基线 —— live 闸门 vs off × wyckoff vs rs 对照
+  # ────────────────────────────────────────────────
+  # 生产闸门（STEP4_BUY_BLOCK_REGIMES ∪ EXECUTE_BLOCK_NEW_BUY_REGIMES − ALLOW）的净效果
+  # 是 RISK_ON / NEUTRAL 一律禁买，所以参数格里永远没有牛市主升段的成交样本：
+  # bull_2025 的 55 个 RISK_ON 日被拦 53 个，六周期 203 笔 live 成交全部落在
+  # BEAR_REBOUND / CAUTION。off 组用同一份快照、同一退出、同一现金组合回答"确认信号
+  # 本身在被拦掉的水温里赚不赚钱"（#567）。两片各自独立算台账（闸门在台账阶段生效），
+  # 不复用 grid 的台账；不受 dispatch 的 execution_regime_gate 输入影响，永远成对出现。
+  # rs / random 片跳过漏斗，分别按 60 日相对强度 / 固定种子随机取 top_n，其余参数与 wyckoff 片
+  # 逐字相同。rs 回答"漏斗是否优于朴素排序"，random 量的是执行路径本身（T+1 开盘入场、止损/
+  # 止盈不对称、强制离场、摩擦）的损耗——漏斗必须显著高于它才算有选股贡献（#576）。
+  # reversal 片是 rs 同一排序取最弱的 top_n（短期反转对照，#590）。
+  # 以上都不是生产逻辑的代理，只是对照组。
+  gate_baseline:
+    name: Gate ${{ matrix.period_key }} / ${{ matrix.gate }} / ${{ matrix.strategy }}
+    runs-on: ubuntu-latest
+    needs: [fetch, prepare_ablation]
+    if: needs.prepare_ablation.outputs.ablation_only != 'true'
+    env:
+      FUNNEL_DYNAMIC_POLICY: "off"
+    strategy:
+      fail-fast: false
+      # 48 个活跃分片里 rs / random / reversal 片不跑漏斗（约 15 分钟，耗时在逐日水温/广度），并行度按 wyckoff 片数（12）定即可。
+      max-parallel: 12
+      matrix:
+        period_key: [recent_2m, recent_6m, bull_2020, bear_2022, sideways_2023, volatile_2024, bull_2025]
+        gate: [live, off]
+        strategy: [wyckoff, rs, random, reversal]
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+          MATRIX_PERIOD: ${{ matrix.period_key }}
+        run: |
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            exit 0
+          fi
+          PERIOD="$MATRIX_PERIOD"
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      # 退出与组合参数与 strategy_compare 的 live 单元完全一致（15 日 / -8 / +18 /
+      # slot_equal_4），汇总脚本按 backtest-gate-<period>-<gate>-<strategy>/ 目录名配对。
+      - name: Run gate baseline cell
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        env:
+          GATE: ${{ matrix.gate }}
+          STRATEGY: ${{ matrix.strategy }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="analysis/backtest_gate_actions"
+          RUN_DIR="${OUT_DIR}/backtest-gate-${BT_PERIOD_KEY}-${GATE}-${STRATEGY}"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_DIR"
+          python -u -m scripts.backtest_runner \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --hold-days 15 \
+            --top-n "$BT_TOP_N" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            --abc-filter \
+            --entry-price-mode "$BT_ENTRY_PRICE_MODE" \
+            --cash-portfolio \
+            --initial-cash "$BT_INITIAL_CASH" \
+            --max-positions "$BT_MAX_POSITIONS" \
+            --portfolio-styles slot_equal_4 \
+            --commission-rate "$BT_COMMISSION_RATE" \
+            --min-commission "$BT_MIN_COMMISSION" \
+            --stamp-duty-rate "$BT_STAMP_DUTY_RATE" \
+            --transfer-fee-rate "$BT_TRANSFER_FEE_RATE" \
+            --exit-mode sltp \
+            --stop-loss -8 \
+            --take-profit 18 \
+            --sltp-priority stop_first \
+            --pending-mode "$BT_PENDING_MODE" \
+            --execution-regime-gate "$GATE" \
+            --selection-strategy "$STRATEGY" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --output-dir "$RUN_DIR" \
+            | tee "$RUN_DIR/run.log"
+          # 水温纯择时基线（build_backtest_regime_timing.py）在 notify 里只拿得到分片产物，
+          # 指数行情随分片一起带出去（两个小 CSV），避免 notify 再下载整份快照。
+          for bench in benchmark_main benchmark_smallcap; do
+            [ -f "snapshot_data/${bench}.csv" ] && cp "snapshot_data/${bench}.csv" "$RUN_DIR/${bench}.csv"
+          done
+
+      - name: Upload gate baseline artifact
+        if: always() && steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-gate-${{ steps.period.outputs.period_key }}-${{ matrix.gate }}-${{ matrix.strategy }}-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/**
+          retention-days: 30
+          if-no-files-found: error
+
+  # ────────────────────────────────────────────────
+  # Phase 2d: 执行结构基线（#597）
+  # ────────────────────────────────────────────────
+  # 把执行结构当被试：持有期 15/30/60 × 有无不对称止损止盈，wyckoff 与 random 同跑、闸门 off。
+  # 回答的是"执行税随结构降到多少"与"哪个结构下漏斗对 random 分离"，不是参数寻优。
+  exit_baseline:
+    name: Exit ${{ matrix.period_key }} / ${{ matrix.strategy }}
+    runs-on: ubuntu-latest
+    needs: [fetch, prepare_ablation]
+    if: needs.prepare_ablation.outputs.ablation_only != 'true'
+    env:
+      FUNNEL_DYNAMIC_POLICY: "off"
+      # 与 gate_baseline 同源；闸门为 off，这组 env 只保证漏斗配置一致。
+    strategy:
+      fail-fast: false
+      # 21 片：每片一次漏斗（或对照排序）、六个退出单元共用台账，耗时与 gate_baseline 的 off 片相当。
+      # 对照组按轮次换：sector_rs（板块动量，#599 已结论）保留在 CLI；quality 是 PIT 财务三项
+      # 百分位质量因子（#601），读快照里的 financial_history.json。报表按矩阵里实际出现的对照组判完整性。
+      max-parallel: 7
+      matrix:
+        period_key: [recent_2m, recent_6m, bull_2020, bear_2022, sideways_2023, volatile_2024, bull_2025]
+        strategy: [wyckoff, random, quality]
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+          MATRIX_PERIOD: ${{ matrix.period_key }}
+        run: |
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            exit 0
+          fi
+          PERIOD="$MATRIX_PERIOD"
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      # 闸门固定 off、其余参数与 gate_baseline 片逐字相同；六个退出单元（15/30/60 日 × 有无 -8/+18
+      # 止损止盈）在同一份信号台账上重放（台账冷却 = 最小持有期 15 日，grid 阶段同一机制）。
+      # 汇总脚本按 backtest-exit-<period>-<strategy>/backtest-exit-h<hold>-sl<stop>-tp<take>-tr0/ 读取（#597）。
+      - name: Run exit baseline shard
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        env:
+          STRATEGY: ${{ matrix.strategy }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="analysis/backtest_exit_actions"
+          RUN_DIR="${OUT_DIR}/backtest-exit-${BT_PERIOD_KEY}-${STRATEGY}"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_DIR"
+          python -u -m scripts.backtest_runner \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --hold-days 15 \
+            --top-n "$BT_TOP_N" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            --abc-filter \
+            --entry-price-mode "$BT_ENTRY_PRICE_MODE" \
+            --cash-portfolio \
+            --initial-cash "$BT_INITIAL_CASH" \
+            --max-positions "$BT_MAX_POSITIONS" \
+            --portfolio-styles slot_equal_4 \
+            --commission-rate "$BT_COMMISSION_RATE" \
+            --min-commission "$BT_MIN_COMMISSION" \
+            --stamp-duty-rate "$BT_STAMP_DUTY_RATE" \
+            --transfer-fee-rate "$BT_TRANSFER_FEE_RATE" \
+            --exit-mode sltp \
+            --stop-loss -8 \
+            --take-profit 18 \
+            --sltp-priority stop_first \
+            --pending-mode "$BT_PENDING_MODE" \
+            --execution-regime-gate off \
+            --selection-strategy "$STRATEGY" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --grid-cells "15:-8:18:0,15:0:0:0,30:-8:18:0,30:0:0:0,60:-8:18:0,60:0:0:0" \
+            --grid-prefix backtest-exit \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --output-dir "$RUN_DIR" \
+            | tee "$RUN_DIR/run.log"
+          # 组合层超额要用同期指数收益，指数行情随分片一起带出去。
+          for bench in benchmark_main benchmark_smallcap; do
+            [ -f "snapshot_data/${bench}.csv" ] && cp "snapshot_data/${bench}.csv" "$RUN_DIR/${bench}.csv"
+          done
+
+      - name: Upload exit baseline artifact
+        if: always() && steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-exit-${{ steps.period.outputs.period_key }}-${{ matrix.strategy }}-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/**
+          retention-days: 30
+          if-no-files-found: error
+
+
+  leader_baseline:
+    name: Leader ${{ matrix.period_key }} / ${{ matrix.strategy }}
+    runs-on: ubuntu-latest
+    needs: [fetch, prepare_ablation]
+    if: needs.prepare_ablation.outputs.ablation_only != 'true'
+    env:
+      FUNNEL_DYNAMIC_POLICY: "off"
+      # 与 gate_baseline 同源；闸门为 off，这组 env 只保证漏斗配置一致。
+    strategy:
+      fail-fast: false
+      # 21 片：涨停次日接力对照（#603）。三臂都不跑漏斗，每片约 15 分钟；四个只到期单元（1/2/3/5 日）共用台账，
+      # 台账冷却 = 1 日。limit_random 对 random 答「涨停本身有没有次日信息」，limit_leader 对 limit_random 答
+      # 「连板数 / 成交额排序有没有增量」。
+      max-parallel: 7
+      matrix:
+        period_key: [recent_2m, recent_6m, bull_2020, bear_2022, sideways_2023, volatile_2024, bull_2025]
+        strategy: [random, limit_random, limit_leader]
+    steps:
+      - name: Resolve period dates
+        id: period
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+          MATRIX_PERIOD: ${{ matrix.period_key }}
+        run: |
+          ACTIVE="false"
+          if { [ "$INPUT_PERIOD" = "all_defined" ] && [ "$MATRIX_PERIOD" != "recent_2m" ]; } || [ "$INPUT_PERIOD" = "$MATRIX_PERIOD" ]; then
+            ACTIVE="true"
+          elif [ "$INPUT_PERIOD" = "custom" ] && [ "$MATRIX_PERIOD" = "recent_6m" ]; then
+            ACTIVE="true"
+          fi
+          echo "active=${ACTIVE}" >> "$GITHUB_OUTPUT"
+          if [ "$ACTIVE" != "true" ]; then
+            exit 0
+          fi
+          PERIOD="$MATRIX_PERIOD"
+          if [ "$INPUT_PERIOD" = "custom" ]; then
+            PERIOD="custom"
+          fi
+          echo "BT_PERIOD_KEY=${PERIOD}" >> "$GITHUB_ENV"
+          echo "period_key=${PERIOD}" >> "$GITHUB_OUTPUT"
+          if [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.period.outputs.active == 'true'
+
+      - name: Set up Python
+        if: steps.period.outputs.active == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        if: steps.period.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[wbt]"
+
+      - name: Download snapshot
+        if: steps.period.outputs.active == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: backtest-snapshot-${{ steps.period.outputs.period_key }}
+          path: snapshot_data/
+
+      # 闸门固定 off、摩擦与 gate_baseline 片相同；T+1 开盘入场沿用一字开板买不到就顺延的既有规则。
+      # 汇总脚本按 backtest-leader-<period>-<strategy>/backtest-leader-h<hold>-sl0-tp0-tr0/ 读取（#603）。
+      - name: Run leader baseline shard
+        if: steps.period.outputs.active == 'true'
+        shell: bash
+        env:
+          STRATEGY: ${{ matrix.strategy }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="analysis/backtest_leader_actions"
+          RUN_DIR="${OUT_DIR}/backtest-leader-${BT_PERIOD_KEY}-${STRATEGY}"
+          echo "OUT_DIR=${OUT_DIR}" >> "$GITHUB_ENV"
+          mkdir -p "$RUN_DIR"
+          python -u -m scripts.backtest_runner \
+            --start "$BT_START" \
+            --end "$BT_END" \
+            --hold-days 1 \
+            --top-n "$BT_TOP_N" \
+            --board "$BT_BOARD" \
+            --sample-size "$BT_SAMPLE_SIZE" \
+            --trading-days "$BT_TRADING_DAYS" \
+            --abc-filter \
+            --entry-price-mode "$BT_ENTRY_PRICE_MODE" \
+            --cash-portfolio \
+            --initial-cash "$BT_INITIAL_CASH" \
+            --max-positions "$BT_MAX_POSITIONS" \
+            --portfolio-styles slot_equal_4 \
+            --commission-rate "$BT_COMMISSION_RATE" \
+            --min-commission "$BT_MIN_COMMISSION" \
+            --stamp-duty-rate "$BT_STAMP_DUTY_RATE" \
+            --transfer-fee-rate "$BT_TRANSFER_FEE_RATE" \
+            --exit-mode sltp \
+            --stop-loss -8 \
+            --take-profit 18 \
+            --sltp-priority stop_first \
+            --pending-mode "$BT_PENDING_MODE" \
+            --execution-regime-gate off \
+            --selection-strategy "$STRATEGY" \
+            --pending-merge-order confirmed_first \
+            --trailing-stop 0 \
+            --grid-cells "1:0:0:0,2:0:0:0,3:0:0:0,5:0:0:0" \
+            --grid-prefix backtest-leader \
+            --metrics-engine auto \
+            --wbt-n-jobs 2 \
+            --snapshot-dir snapshot_data \
+            --allow-static-meta \
+            --output-dir "$RUN_DIR" \
+            | tee "$RUN_DIR/run.log"
+          # 组合层超额要用同期指数收益，指数行情随分片一起带出去。
+          for bench in benchmark_main benchmark_smallcap; do
+            [ -f "snapshot_data/${bench}.csv" ] && cp "snapshot_data/${bench}.csv" "$RUN_DIR/${bench}.csv"
+          done
+
+      - name: Upload leader baseline artifact
+        if: always() && steps.period.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-leader-${{ steps.period.outputs.period_key }}-${{ matrix.strategy }}-${{ github.run_number }}
+          path: ${{ env.OUT_DIR }}/**
+          retention-days: 30
+          if-no-files-found: error
+
+
+  # ────────────────────────────────────────────────
+  # Phase 3: 汇总 + 飞书通知
+  # ────────────────────────────────────────────────
+  notify:
+    runs-on: ubuntu-latest
+    needs: [prepare_ablation, grid, strategy_compare, live_ablation, gate_baseline, exit_baseline, leader_baseline]
+    if: always()
+    env:
+      FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+    steps:
+      - name: Resolve period dates
+        env:
+          PERIOD: ${{ inputs.period || 'recent_6m' }}
+        run: |
+          if [ "$PERIOD" = "all_defined" ]; then
+            echo "BT_PERIOD_LABEL=recent_6m,bull_2020,bear_2022,sideways_2023,volatile_2024,bull_2025" >> "$GITHUB_ENV"
+            echo "BT_START=multi" >> "$GITHUB_ENV"
+            echo "BT_END=multi" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "recent_2m" ]; then
+            echo "BT_PERIOD_LABEL=recent_2m" >> "$GITHUB_ENV"
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-2 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2020" ]; then
+            echo "BT_PERIOD_LABEL=bull_2020" >> "$GITHUB_ENV"
+            echo "BT_START=2020-07-01" >> "$GITHUB_ENV"
+            echo "BT_END=2021-02-18" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bear_2022" ]; then
+            echo "BT_PERIOD_LABEL=bear_2022" >> "$GITHUB_ENV"
+            echo "BT_START=2021-12-13" >> "$GITHUB_ENV"
+            echo "BT_END=2022-10-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "sideways_2023" ]; then
+            echo "BT_PERIOD_LABEL=sideways_2023" >> "$GITHUB_ENV"
+            echo "BT_START=2023-01-03" >> "$GITHUB_ENV"
+            echo "BT_END=2023-12-29" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "volatile_2024" ]; then
+            echo "BT_PERIOD_LABEL=volatile_2024" >> "$GITHUB_ENV"
+            echo "BT_START=2024-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2024-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "bull_2025" ]; then
+            echo "BT_PERIOD_LABEL=bull_2025" >> "$GITHUB_ENV"
+            echo "BT_START=2025-01-02" >> "$GITHUB_ENV"
+            echo "BT_END=2025-12-31" >> "$GITHUB_ENV"
+          elif [ "$PERIOD" = "custom" ]; then
+            echo "BT_PERIOD_LABEL=custom" >> "$GITHUB_ENV"
+            if [ -z "$BT_END" ]; then
+              echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+            if [ -z "$BT_START" ]; then
+              echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "BT_PERIOD_LABEL=recent_6m" >> "$GITHUB_ENV"
+            echo "BT_END=$(TZ=Asia/Shanghai date -d '-1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+            echo "BT_START=$(TZ=Asia/Shanghai date -d '-6 months -1 day' +%Y-%m-%d)" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Download all artifacts
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts/
+          pattern: backtest-grid-*
+
+      # 单独落目录：避免策略消融产物混入 artifacts/ 或被 parameter_stability 扫描，
+      # 同时避免 100+ 参数格目录进入 strategy_ablation_report 的 ignored_dirs。
+      - name: Download strategy comparison artifacts
+        if: ${{ inputs.run_strategy_compare || needs.prepare_ablation.outputs.enabled == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          path: strategy_artifacts/
+          pattern: backtest-strategy-*
+
+      # 单独落目录：市场报告与飞书卡片按 summary_*.md 全量 glob 且按日期区间兜底归周期，
+      # 混进 artifacts/ 会把 off 组当成一个参数格单元计入「最佳参数」。
+      - name: Download gate baseline artifacts
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: gate_artifacts/
+          pattern: backtest-gate-*
+
+      - name: Download exit baseline artifacts
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: exit_artifacts/
+          pattern: backtest-exit-*
+
+      - name: Download leader baseline artifacts
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: leader_artifacts/
+          pattern: backtest-leader-*
+
+      - name: Install dependencies
+        run: python -m pip install requests python-dotenv pandas
+
+      - name: Update market backtest report
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HYPOTHESIS_ID: ${{ inputs.hypothesis_id || '' }}
+        run: |
+          python3 scripts/update_backtest_market_report.py \
+            --artifacts-dir artifacts \
+            --output docs/BACKTEST_MARKET_REPORT.md \
+            --confirmation-output backtest_confirmation.json \
+            --hypothesis-id "$HYPOTHESIS_ID" \
+            --evidence-output research_evidence.json \
+            --stability-output parameter_stability.json \
+            --stability-evidence-output stability_evidence.json \
+            --walk-forward-output walk_forward_validation.json \
+            --run-url "$RUN_URL" \
+            --generated-at "$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S Asia/Shanghai')"
+
+      - name: Build strategy comparison report
+        if: ${{ inputs.run_strategy_compare || needs.prepare_ablation.outputs.enabled == 'true' }}
+        env:
+          INPUT_PERIOD: ${{ inputs.period || 'recent_6m' }}
+          RUN_STRATEGY_COMPARE: ${{ inputs.run_strategy_compare }}
+          LIVE_ABLATION_CSV: ${{ needs.prepare_ablation.outputs.variants_csv }}
+        run: |
+          EXTRA_ARGS=()
+          if [ "$INPUT_PERIOD" = "all_defined" ]; then
+            EXTRA_ARGS+=(--require-complete)
+          fi
+          if [ -n "$LIVE_ABLATION_CSV" ] && [ "$INPUT_PERIOD" = "all_defined" ]; then
+            EXPECTED_VARIANTS="$LIVE_ABLATION_CSV"
+            if [ "$RUN_STRATEGY_COMPARE" = "true" ]; then
+              EXPECTED_VARIANTS="A,M,P,${EXPECTED_VARIANTS}"
+            fi
+            EXTRA_ARGS+=(--expected-periods "$BT_PERIOD_LABEL" --expected-variants "$EXPECTED_VARIANTS")
+          fi
+          python3 scripts/build_backtest_strategy_comparison.py \
+            --artifacts-dir strategy_artifacts \
+            --markdown-output strategy_ablation_report.md \
+            --json-output strategy_ablation_report.json \
+            "${EXTRA_ARGS[@]}"
+
+      # 不加 --require-complete：缺格只在报告里标 incomplete，不能让它拦住参数格的飞书卡片。
+      - name: Build gate baseline report
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        run: |
+          python3 scripts/build_backtest_gate_baseline.py \
+            --artifacts-dir gate_artifacts \
+            --markdown-output gate_baseline_report.md \
+            --json-output gate_baseline_report.json
+
+      # 不选股、只按水温持有/空仓指数：回答「水温这个部件本身有没有择时价值」（#583）。
+      - name: Build regime timing report
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        run: |
+          python3 scripts/build_backtest_regime_timing.py \
+            --artifacts-dir gate_artifacts \
+            --markdown-output regime_timing_report.md \
+            --json-output regime_timing_report.json
+
+      # 执行结构基线：持有期 × 止损有无，wyckoff 对 random（#597）。
+      - name: Build exit baseline report
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        run: |
+          python3 scripts/build_backtest_exit_baseline.py \
+            --artifacts-dir exit_artifacts \
+            --markdown-output exit_baseline_report.md \
+            --json-output exit_baseline_report.json
+
+      # 涨停次日接力基线：limit_random 对 random、limit_leader 对 limit_random（#603）。
+      - name: Build leader baseline report
+        if: needs.prepare_ablation.outputs.ablation_only != 'true'
+        run: |
+          python3 scripts/build_backtest_exit_baseline.py \
+            --spec leader \
+            --artifacts-dir leader_artifacts \
+            --markdown-output leader_baseline_report.md \
+            --json-output leader_baseline_report.json
+
+      - name: Upload market backtest report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backtest-market-report-${{ github.run_number }}
+          path: |
+            docs/BACKTEST_MARKET_REPORT.md
+            backtest_confirmation.json
+            research_evidence.json
+            parameter_stability.json
+            stability_evidence.json
+            walk_forward_validation.json
+            strategy_ablation_report.md
+            strategy_ablation_report.json
+            gate_baseline_report.md
+            gate_baseline_report.json
+            regime_timing_report.md
+            regime_timing_report.json
+            exit_baseline_report.md
+            exit_baseline_report.json
+            leader_baseline_report.md
+            leader_baseline_report.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Aggregate and notify
+        shell: bash
+        env:
+          BT_TOP_N: "1"
+          BT_ENTRY_PRICE_MODE: ${{ inputs.entry_price_mode || 'open' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ABLATION_ONLY: ${{ needs.prepare_ablation.outputs.ablation_only }}
+          LIVE_ABLATION_CSV: ${{ needs.prepare_ablation.outputs.variants_csv }}
+        run: |
+          python3 -u - <<'PYEOF'
+          import csv, os, glob, json, re, requests
+          from core.backtest_grid_ranking import rank_robust_params, robust_label as shared_robust_label, weak_period_guardrails
+          from core.backtest_periods import PERIOD_ORDER, period_label as shared_period_label, resolve_period_key
+
+          webhook = os.environ.get('FEISHU_WEBHOOK_URL', '').strip()
+          if not webhook:
+              print('FEISHU_WEBHOOK_URL 未配置，跳过通知')
+              exit(0)
+
+          if os.environ.get('ABLATION_ONLY') == 'true':
+              run_url = os.environ.get('RUN_URL', '')
+              variants_csv = os.environ.get('LIVE_ABLATION_CSV', '')
+              summary_lines = [
+                  f'**模式**: 仅 live 基线策略消融（`{variants_csv}`）',
+                  f'**周期**: {os.environ.get("BT_PERIOD_LABEL", "")}',
+              ]
+              template = 'blue'
+              if os.path.exists('strategy_ablation_report.json'):
+                  report = json.loads(open('strategy_ablation_report.json', encoding='utf-8').read())
+                  status = report.get('status', 'unknown')
+                  template = 'blue' if status == 'ready' else 'orange'
+                  summary_lines.append(f'**完整性**: {status}')
+                  for v, ev in sorted((report.get('evaluations') or {}).items()):
+                      if v in {'A', 'live'}:
+                          continue
+                      delta = ev.get('mean_return_delta')
+                      delta_str = f'{delta:+.2f}%' if isinstance(delta, (int, float)) else '-'
+                      summary_lines.append(
+                          f'- `{v}` vs `{ev.get("reference_variant", "live")}`: {ev.get("status")}（胜出 {ev.get("wins", 0)}/{ev.get("common_periods", 0)}，均差 {delta_str}）'
+                      )
+              summary_lines.append(f'[查看详情]({run_url})')
+              payload = {
+                  'msg_type': 'interactive',
+                  'card': {
+                      'header': {'title': {'tag': 'plain_text', 'content': '🧪 Backtest Grid 策略消融完成'}, 'template': template},
+                      'elements': [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(summary_lines)}}],
+                  },
+              }
+              resp = requests.post(webhook, json=payload, timeout=15)
+              print(f'[notify] live ablation card status={resp.status_code}')
+              resp.raise_for_status()
+              exit(0)
+
+          # 诊断：打印 artifacts 目录结构
+          print('[notify] artifacts 目录结构:')
+          for root, dirs, files in os.walk('artifacts'):
+              for f in files:
+                  print(f'  {os.path.join(root, f)}')
+          if not os.path.isdir('artifacts'):
+              print('[notify] ⚠️ artifacts 目录不存在!')
+
+          summaries = sorted(glob.glob('artifacts/**/summary_*.md', recursive=True))
+          print(f'[notify] 找到 {len(summaries)} 个 summary 文件: {summaries[:5]}')
+
+          # --- 单个 summary 用 send_backtest_card ---
+          if len(summaries) == 1:
+              from utils.feishu import send_backtest_card
+              ok = send_backtest_card(webhook, summaries[0])
+              print(f'send_backtest_card: {ok}')
+              exit(0)
+
+          # --- 多单元 grid：紧凑视觉卡片 ---
+          def extract(content, keyword):
+              for line in content.split('\n'):
+                  if keyword in line:
+                      val = line.split(':')[-1].strip().rstrip('%')
+                      try: return float(val)
+                      except ValueError: return None
+              return None
+
+          def extract_exact(content, label):
+              prefix = f'- {label}:'
+              for line in content.split('\n'):
+                  if line.strip().startswith(prefix):
+                      val = line.split(':', 1)[-1].strip().rstrip('%')
+                      try: return float(val)
+                      except ValueError: return None
+              return None
+
+          def extract_text(content, label):
+              prefix = f'- {label}:'
+              for line in content.split('\n'):
+                  if line.strip().startswith(prefix):
+                      return line.split(':', 1)[-1].strip()
+              return ''
+
+          def parse_range(content):
+              raw = extract_text(content, '区间')
+              parts = [p.strip() for p in raw.split('~', 1)]
+              return parts if len(parts) == 2 else ['', '']
+
+          def parse_period(dirname, start, end):
+              # 名单收敛到 core.backtest_periods。原来这里只认 5 个 key，
+              # sideways_2023 / volatile_2024 / bull_2025 全部落到 BT_PERIOD_LABEL 兜底；
+              # all_defined 下该值是整串逗号列表，三个周期于是并成同一个 bucket，
+              # 而 _best_cells_by_period 只留每 bucket 最大值 —— sideways_2023 的
+              # -10.78% 被 bull_2025 的 +29.78% 盖住，period_count 从 6 掉到 4，
+              # 足以把 robust_label 抬到「稳健参数（跨周期全正）」。
+              resolved = resolve_period_key(dirname, start, end)
+              if resolved:
+                  return resolved
+              fallback = os.environ.get('BT_PERIOD_LABEL', 'recent_6m')
+              # 兜底值可能是逗号串（all_defined），拆开只会更错，直接标未知。
+              return 'unknown_period' if ',' in fallback else fallback
+
+          def parse_num(raw):
+              text = str(raw or '').strip().replace(',', '').replace('%', '')
+              m = re.search(r'[-+]?\d+(?:\.\d+)?', text)
+              if not m:
+                  return None
+              try:
+                  return float(m.group(0))
+              except ValueError:
+                  return None
+
+          def split_md_row(line):
+              return [part.strip() for part in line.strip().strip('|').split('|')]
+
+          def parse_style_rows(content):
+              lines = content.splitlines()
+              for idx, line in enumerate(lines):
+                  cells = split_md_row(line) if line.strip().startswith('|') else []
+                  if cells[:2] != ['风格ID', '风格']:
+                      continue
+                  headers = cells
+                  rows = []
+                  for raw in lines[idx + 2:]:
+                      if not raw.strip().startswith('|'):
+                          break
+                      values = split_md_row(raw)
+                      if len(values) != len(headers):
+                          break
+                      rows.append(dict(zip(headers, values)))
+                  return rows
+              return []
+
+          # 卡片宽度有限，这里只覆盖需要缩写的 key；其余回落到登记表的完整展示名。
+          period_names = {
+              'recent_2m': '最近2月',
+              'recent_6m': '最近6月',
+              'bull_2020': '牛市2020',
+              'bear_2022': '熊市2022',
+              'sideways_2023': '震荡2023',
+              'volatile_2024': '高波2024',
+              'bull_2025': '牛市2025',
+              'custom': '自定义',
+              'unknown_period': '未识别周期',
+          }
+          period_order = dict(PERIOD_ORDER)
+          period_order['unknown_period'] = 99
+          style_names = {
+              'slot_equal_4': '等额四仓',
+              'probe_add': '观察补仓',
+              'confirmation_only': '二次确认',
+              'trend_pyramid': '趋势金字塔',
+              'concentrated_swap': '集中换股',
+          }
+          style_order = {'slot_equal_4': 0, 'probe_add': 1, 'confirmation_only': 2, 'trend_pyramid': 3, 'concentrated_swap': 4}
+
+          def period_label(period):
+              return period_names.get(period) or shared_period_label(period)
+
+          def period_sort_key(period):
+              return (period_order.get(period, 99), period)
+
+          def style_label(style, fallback=''):
+              return fallback or style_names.get(style, style)
+
+          def style_sort_key(style):
+              return (style_order.get(style, 99), style)
+
+          def strategy_policy_summary(rows):
+              policies = sorted({str(c.get('strategy_policy') or '').strip() for c in rows if str(c.get('strategy_policy') or '').strip()})
+              if not policies:
+                  return '未写入'
+              if len(policies) == 1:
+                  return policies[0]
+              suffix = f'；等{len(policies)}项' if len(policies) > 3 else ''
+              return '多口径: ' + '；'.join(policies[:3]) + suffix
+
+          def find_cash_trades_path(summary_path, style):
+              base_dir = os.path.dirname(summary_path)
+              matches = sorted(glob.glob(os.path.join(base_dir, f'cash_trades_{style}_*.csv')))
+              return matches[0] if matches else ''
+
+          def read_cash_trades(path):
+              if not path or not os.path.exists(path):
+                  return []
+              with open(path, newline='', encoding='utf-8-sig') as f:
+                  return list(csv.DictReader(f))
+
+          def fmt_trade_price(raw):
+              value = parse_num(raw)
+              return f'{value:.2f}' if value is not None else '-'
+
+          def fmt_trade_pct(raw):
+              value = parse_num(raw)
+              return f'{value:+.1f}%' if value is not None else '-'
+
+          def trade_line(idx, row):
+              entry_date = str(row.get('entry_date') or row.get('signal_date') or '')[5:]
+              exit_date = str(row.get('exit_date') or '')[5:]
+              code = str(row.get('code') or '-')
+              name = str(row.get('name') or '')[:6]
+              trigger = str(row.get('trigger') or '-').replace('、', '+')
+              reason = str(row.get('exit_reason') or '-')
+              shares = parse_num(row.get('shares')) or 0
+              return (
+                  f'{idx}. {entry_date}->{exit_date} {code} {name} '
+                  f'{fmt_trade_pct(row.get("ret_pct"))} {fmt_trade_price(row.get("entry_price"))}'
+                  f'→{fmt_trade_price(row.get("exit_price"))} {int(shares)}股 {trigger}/{reason}'
+              )
+
+          def split_text_cards(title, lines, template, max_bytes=85000):
+              cards = []
+              current = []
+              for line in lines:
+                  candidate = current + [line]
+                  candidate_elements = [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': title + '\n' + '\n'.join(candidate)}}]
+                  if current and payload_size(card_payload('📊 Backtest Grid 交易记录', template, candidate_elements)) > max_bytes:
+                      cards.append(current)
+                      current = [line]
+                  else:
+                      current = candidate
+              if current:
+                  cards.append(current)
+              total = len(cards)
+              return [
+                  [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'{title} {idx}/{total}\n' + '\n'.join(batch)}}]
+                  for idx, batch in enumerate(cards, 1)
+              ]
+
+          cells = []
+          for sf in summaries:
+              dirname = os.path.basename(os.path.dirname(sf))
+              m_hold = re.search(r'h(\d+)', dirname)
+              m_sl = re.search(r'sl-?(\d+)', dirname)
+              m_tp = re.search(r'tp(\d+)', dirname)
+              m_tr = re.search(r'tr-?(\d+)', dirname)
+              if not m_hold or not m_sl:
+                  continue
+              with open(sf, 'r') as f:
+                  content = f.read()
+              start, end = parse_range(content)
+              base_cell = {
+                  'summary_path': sf,
+                  'period': parse_period(dirname, start, end),
+                  'start': start,
+                  'end': end,
+                  'hold': int(m_hold.group(1)),
+                  'sl': int(m_sl.group(1)),
+                  'tp': int(m_tp.group(1)) if m_tp else 0,
+                  'tr': int(m_tr.group(1)) if m_tr else 0,
+                  'win': extract(content, '胜率'),
+                  'avg': extract(content, '平均收益'),
+                  'sharpe': extract(content, '夏普比'),
+                  'mdd': extract(content, '最大回撤'),
+                  'trades': extract(content, '成交样本'),
+                  'calmar': extract(content, '卡玛比'),
+                  'cash_initial': extract_exact(content, '初始现金'),
+                  'strategy_policy': extract_text(content, '策略治理调权'),
+              }
+              style_rows = parse_style_rows(content) or [{
+                  '风格ID': 'slot_equal_4',
+                  '风格': '等额四仓',
+                  '最终现金': extract_text(content, '最终现金'),
+                  '总收益': extract_text(content, '总收益'),
+                  '现金回撤': extract_text(content, '现金最大回撤'),
+                  '成交': extract_text(content, '成交笔数'),
+                  '胜率': extract_text(content, '胜率'),
+              }]
+              for style_row in style_rows:
+                  cell = dict(base_cell)
+                  style = style_row.get('风格ID') or 'slot_equal_4'
+                  cell.update({
+                      'style': style,
+                      'style_label': style_label(style, style_row.get('风格', '')),
+                      'cash_trades_path': find_cash_trades_path(sf, style),
+                      'cash_final': parse_num(style_row.get('最终现金')),
+                      'cash_return': parse_num(style_row.get('总收益')),
+                      'cash_mdd': parse_num(style_row.get('现金回撤')),
+                      'cash_trades': parse_num(style_row.get('成交')),
+                      'cash_win': parse_num(style_row.get('胜率')),
+                  })
+                  cells.append(cell)
+
+          def fmt(v, spec):
+              return format(v, spec) if v is not None else '-'
+
+          def sl_label(v):
+              value = int(v or 0)
+              return '无SL' if value == 0 else f'SL-{value}%'
+
+          def sl_axis_label(v):
+              value = int(v or 0)
+              return '无SL' if value == 0 else f'-{value}%'
+
+          def sharp_flag(v):
+              if v is None:
+                  return '⚪'
+              if v >= 0.6:
+                  return '🟢'
+              if v >= 0.2:
+                  return '🟡'
+              if v >= 0:
+                  return '🟠'
+              return '🔴'
+
+          def risk_comment(c):
+              if not c:
+                  return '无有效样本'
+              cash_ret = c.get('cash_return')
+              s = c.get('sharpe')
+              avg = c.get('avg')
+              mdd = c.get('cash_mdd') if c.get('cash_mdd') is not None else c.get('mdd')
+              notes = []
+              if cash_ret is not None and cash_ret < 0:
+                  notes.append('现金账户亏损')
+              elif cash_ret is not None and cash_ret < 5:
+                  notes.append('现金收益偏弱')
+              elif cash_ret is not None:
+                  notes.append('现金收益为正')
+              elif s is not None and s < 0:
+                  notes.append('风险收益比偏弱')
+              elif s is not None and s < 0.2:
+                  notes.append('边际优势较薄')
+              else:
+                  notes.append('风险收益尚可')
+              if avg is not None and avg < 0:
+                  notes.append('单笔期望为负')
+              if mdd is not None and mdd <= -15:
+                  notes.append('回撤较大')
+              return '；'.join(notes[:2]) if notes else '指标平衡'
+
+          def rank_value(c):
+              return c.get('cash_return') if c.get('cash_return') is not None else c.get('sharpe')
+
+          def fixed_hold_baseline_lines(valid_cells, period_keys):
+              baseline = [
+                  c for c in valid_cells
+                  if c.get('hold') in {5, 10}
+                  and int(c.get('sl') or 0) == 0
+                  and int(c.get('tp') or 0) == 0
+                  and int(c.get('tr') or 0) == 0
+                  and rank_value(c) is not None
+              ]
+              if not baseline:
+                  return []
+              periods_for_baseline = period_keys or sorted(
+                  {c.get('period', '') for c in baseline if c.get('period')},
+                  key=period_sort_key,
+              )
+              lines = ['**固定持有旁路基准（无SL/无TP/无Trail）**']
+              for period in periods_for_baseline:
+                  for hold in (5, 10):
+                      subset = [c for c in baseline if c.get('period') == period and c.get('hold') == hold]
+                      if not subset:
+                          continue
+                      best_cell = max(subset, key=rank_value)
+                      lines.append(
+                          f'- {period_label(period)} {hold}天: '
+                          f'{style_label(best_cell.get("style", ""), best_cell.get("style_label", ""))}，'
+                          f'现金收益 {fmt(best_cell.get("cash_return"), "+.2f")}%，'
+                          f'现金回撤 {fmt(best_cell.get("cash_mdd") if best_cell.get("cash_mdd") is not None else best_cell.get("mdd"), ".1f")}%，'
+                          f'夏普 {fmt(best_cell.get("sharpe"), ".3f")}'
+                      )
+              return lines if len(lines) > 1 else []
+
+          def robust_key(c):
+              return (c.get('style', ''), c.get('hold'), c.get('sl'), c.get('tp'), c.get('tr'))
+
+          def robust_representative(group):
+              recent_2m = [c for c in group if c.get('period') == 'recent_2m']
+              if recent_2m:
+                  return max(recent_2m, key=rank_value)
+              recent = [c for c in group if c.get('period') == 'recent_6m']
+              return max(recent or group, key=rank_value)
+
+          def robust_scores(cells_for_rank):
+              return rank_robust_params(
+                  cells_for_rank,
+                  key_fn=robust_key,
+                  period_fn=lambda c: c.get('period') or '-',
+                  value_fn=rank_value,
+                  representative_fn=robust_representative,
+              )
+
+          def robust_label(rb):
+              return shared_robust_label(rb)
+
+          def period_guardrail_lines(valid_cells, period_keys):
+              known = set(period_keys)
+              guards = weak_period_guardrails(
+                  valid_cells,
+                  period_fn=lambda c: c.get('period') or '-',
+                  value_fn=rank_value,
+              )
+              lines = [
+                  f'- ⚠️ {period_label(g.period_key)}全部组合非正，最优 {fmt(g.best_value, "+.2f")}%，建议该周期默认空仓/影子观察。'
+                  for g in guards
+                  if g.period_key in known
+              ]
+              return lines
+
+          def card_payload(title, template, card_elements):
+              return {
+                  'msg_type': 'interactive',
+                  'card': {
+                      'header': {'title': {'tag': 'plain_text', 'content': title}, 'template': template},
+                      'elements': card_elements,
+                  },
+              }
+
+          def payload_size(payload):
+              return len(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
+
+          def post_card(title, template, card_elements):
+              payload = card_payload(title, template, card_elements)
+              size = payload_size(payload)
+              resp = requests.post(webhook, json=payload, timeout=15)
+              body = resp.text[:500]
+              ok = 200 <= resp.status_code < 300
+              try:
+                  body_json = resp.json()
+                  ok = ok and int(body_json.get('code', 0)) == 0
+              except Exception:
+                  pass
+              print(f'飞书通知[{title}]: status={resp.status_code}, bytes={size}, ok={ok}, body={body}')
+              return ok
+
+          def ranking_line(idx, c, best, periods):
+              is_best = c.get('period') == best.get('period') and c.get('style') == best.get('style') and c['hold'] == best['hold'] and c['sl'] == best['sl'] and c['tp'] == best.get('tp') and c['tr'] == best.get('tr')
+              mark = '🏆 ' if is_best else ''
+              tp_s = f'TP{c["tp"]}%' if c['tp'] else '无TP'
+              tr_s = f'Trail-{c["tr"]}%' if c['tr'] else '无Trail'
+              combo = f'{style_label(c.get("style", ""), c.get("style_label", ""))} / {c["hold"]}天 / {sl_label(c["sl"])} / {tp_s} / {tr_s}'
+              if len(periods) > 1:
+                  combo = f'{period_label(c.get("period", ""))} · {combo}'
+              return (
+                  f'{idx}. {mark}{combo} | 现金 {fmt(c.get("cash_return"), "+.2f")}% | '
+                  f'终值 {fmt(c.get("cash_final"), ",.0f")} | 夏普 {fmt(c.get("sharpe"), ".3f")} | '
+                  f'现金回撤 {fmt(c.get("cash_mdd") if c.get("cash_mdd") is not None else c.get("mdd"), ".1f")}% | '
+                  f'样本 {int(c.get("trades") or 0)}笔'
+              )
+
+          def split_ranking_cards(ranked, best, periods, template, max_bytes=85000):
+              cards = []
+              current = []
+              for idx, c in enumerate(ranked, 1):
+                  line = ranking_line(idx, c, best, periods)
+                  candidate = current + [line]
+                  candidate_elements = [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(candidate)}}]
+                  if current and payload_size(card_payload('📊 Backtest Grid 参数梯队', template, candidate_elements)) > max_bytes:
+                      cards.append(current)
+                      current = [line]
+                  else:
+                      current = candidate
+              if current:
+                  cards.append(current)
+              total = len(cards)
+              out = []
+              for batch_idx, lines in enumerate(cards, 1):
+                  out.append(
+                      [
+                          {
+                              'tag': 'div',
+                              'text': {
+                                  'tag': 'lark_md',
+                                  'content': f'**参数梯队表（按现金收益排序） {batch_idx}/{total}**\n' + '\n'.join(lines),
+                              },
+                          }
+                      ]
+                  )
+              return out
+
+          elements = []
+          ranking_cards = []
+          trade_cards = []
+          run_url = os.environ.get('RUN_URL', '')
+          bt_start = os.environ.get('BT_START', '?')
+          bt_end = os.environ.get('BT_END', '?')
+          bt_topn = os.environ.get('BT_TOP_N', '?')
+          bt_entry_mode = os.environ.get('BT_ENTRY_PRICE_MODE', 'close')
+          entry_mode_labels = {'open': 'T+1开盘价', 'close': 'T+1收盘价', 'tail_1455': 'T+1 14:55价'}
+          entry_mode_text = entry_mode_labels.get(bt_entry_mode, bt_entry_mode)
+          periods = sorted(set(c.get('period', '') for c in cells if c.get('period')), key=period_sort_key)
+          styles = sorted(set(c.get('style', '') for c in cells if c.get('style')), key=style_sort_key)
+          param_shapes = sorted(set((c.get('hold'), c.get('sl'), c.get('tp'), c.get('tr')) for c in cells))
+          param_count = len(param_shapes) if param_shapes else 0
+          style_count = len(styles) or 1
+          if cells and len(periods) > 1:
+              period_text = ' / '.join(period_label(p) for p in periods)
+              ranges = []
+              for period in periods:
+                  subset = [c for c in cells if c.get('period') == period]
+                  starts = sorted(c.get('start') for c in subset if c.get('start'))
+                  ends = sorted(c.get('end') for c in subset if c.get('end'))
+                  ranges.append(f'{period_label(period)} {starts[0] if starts else "?"} ~ {ends[-1] if ends else "?"}')
+              range_text = '；'.join(ranges)
+              style_text = ' / '.join(style_label(s) for s in styles) if styles else '-'
+              unit_text = f'共 {len(cells)} 风格单元（{len(periods)}周期 × {param_count}参数 × {style_count}风格）'
+          elif cells:
+              first = cells[0]
+              period_text = period_label(first.get('period', os.environ.get('BT_PERIOD_LABEL', '?')))
+              range_text = f'{first.get("start") or bt_start} ~ {first.get("end") or bt_end}'
+              style_text = ' / '.join(style_label(s) for s in styles) if styles else '-'
+              unit_text = f'共 {len(cells)} 风格单元（{param_count}参数 × {style_count}风格）'
+          else:
+              period_text = os.environ.get('BT_PERIOD_LABEL', '?')
+              range_text = f'{bt_start} ~ {bt_end}'
+              style_text = '-'
+              unit_text = '共 0 单元'
+
+          elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+              'content': f'**周期** {period_text}  ·  **风格** {style_text}  ·  **区间** {range_text}  ·  **TopN** {bt_topn}  ·  **入场价** {entry_mode_text}  ·  **{unit_text}**\n[查看详情]({run_url})'}})
+
+          best = None
+          if not cells:
+              elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': '⚠️ 未找到回测结果文件'}})
+          else:
+              valid = [c for c in cells if rank_value(c) is not None]
+              if not valid:
+                  elements.append({'tag': 'hr'})
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': '⚠️ 结果文件存在，但未解析到有效现金收益或夏普指标'}})
+              else:
+                  robust_ranked = robust_scores(valid) if len(periods) > 1 else []
+                  best = robust_ranked[0].best_cell if robust_ranked else max(valid, key=rank_value)
+                  ranked = sorted(valid, key=rank_value, reverse=True)
+                  pos_cnt = sum(1 for c in valid if (rank_value(c) or 0) > 0)
+                  neg_cnt = sum(1 for c in valid if (rank_value(c) or 0) <= 0)
+
+                  elements.append({'tag': 'hr'})
+                  br = rank_value(best) or 0
+                  tag = '🏆' if br > 0 else '📌'
+                  best_period = f'（{period_label(best.get("period", ""))}）' if len(periods) > 1 else ''
+                  tp_str = f'TP{best["tp"]}%' if best['tp'] else '无止盈'
+                  tr_str = f'移动止盈-{best["tr"]}%' if best['tr'] else '无移动止盈'
+                  best_label = robust_label(robust_ranked[0]) if robust_ranked else '最优参数（按现金收益）'
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                      'content': f'{tag} **{best_label}{best_period}**: {style_label(best.get("style", ""), best.get("style_label", ""))} / 持有{best["hold"]}天 / {sl_label(best["sl"])} / {tp_str} / {tr_str}'}})
+
+                  cols = [
+                      ('**现金收益**', f'{fmt(best.get("cash_return"), "+.2f")}%'),
+                      ('**最终现金**', f'{fmt(best.get("cash_final"), ",.2f")}'),
+                      ('**现金成交**', f'{int(best.get("cash_trades") or 0)}笔'),
+                      ('**夏普**', f'{sharp_flag(best.get("sharpe"))} {fmt(best.get("sharpe"), ".3f")}'),
+                      ('**现金回撤**', f'{fmt(best.get("cash_mdd") if best.get("cash_mdd") is not None else best.get("mdd"), ".1f")}%'),
+                      ('**样本**', f'{int(best.get("trades") or 0)}笔'),
+                  ]
+                  elements.append({'tag': 'column_set', 'flex_mode': 'stretch',
+                      'background_style': 'grey', 'columns': [
+                          {'tag': 'column', 'width': 'weighted', 'weight': 1, 'elements': [
+                              {'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'{label}\n{val}'}}
+                          ]} for label, val in cols
+                      ]})
+
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                      'content': f'**策略体检**: {risk_comment(best)}  ·  正现金收益组合 {pos_cnt} / 非正现金收益组合 {neg_cnt}'}})
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                      'content': f'**逐笔辅助指标**: 夏普 {sharp_flag(best.get("sharpe"))} {fmt(best.get("sharpe"), ".3f")}，胜率 {fmt(best.get("win"), ".1f")}%，均收 {fmt(best.get("avg"), "+.2f")}%'}})
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                      'content': f'**策略治理调权**: {strategy_policy_summary(valid)}'}})
+                  if robust_ranked:
+                      rb = robust_ranked[0]
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                          'content': f'**跨周期稳健性**: 正收益周期 {rb.positive_periods}/{len(rb.values)}，最差周期 {fmt(min(rb.values), "+.2f")}%，稳健分 {fmt(rb.score, ".2f")}'}})
+                      guardrails = period_guardrail_lines(valid, periods)
+                      if guardrails:
+                          elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                              'content': '**周期风控提示**\n' + '\n'.join(guardrails)}})
+
+                  best_trade_rows = read_cash_trades(best.get('cash_trades_path'))
+                  if best_trade_rows:
+                      best_trade_rows = sorted(
+                          best_trade_rows,
+                          key=lambda row: (str(row.get('entry_date') or ''), str(row.get('code') or '')),
+                      )
+                      trade_lines = [trade_line(idx, row) for idx, row in enumerate(best_trade_rows, 1)]
+                      title = f'**最优组合完整交易记录**（{len(best_trade_rows)}笔 · {style_label(best.get("style", ""), best.get("style_label", ""))}）'
+                      trade_cards = split_text_cards(title, trade_lines, 'blue')
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                          'content': f'**交易记录**: 最优组合 {len(best_trade_rows)} 笔，已拆成 {len(trade_cards)} 张高密明细卡发送。'}})
+
+                  if len(periods) > 1:
+                      elements.append({'tag': 'hr'})
+                      lines = ['**各周期最优（按现金收益）**']
+                      for period in periods:
+                          subset = [c for c in valid if c.get('period') == period and rank_value(c) is not None]
+                          if not subset:
+                              continue
+                          b = max(subset, key=rank_value)
+                          tp_s = f'TP{b["tp"]}%' if b['tp'] else '无TP'
+                          tr_s = f'Trail-{b["tr"]}%' if b['tr'] else '无Trail'
+                          lines.append(
+                              f'- {period_label(period)}: {style_label(b.get("style", ""), b.get("style_label", ""))} / {b["hold"]}天 / {sl_label(b["sl"])} / {tp_s} / {tr_s}，'
+                              f'现金收益 {fmt(b.get("cash_return"), "+.2f")}%，夏普 {fmt(b.get("sharpe"), ".3f")}'
+                          )
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(lines)}})
+
+                  if len(styles) > 1:
+                      elements.append({'tag': 'hr'})
+                      lines = ['**各交易风格最优（按现金收益）**']
+                      for style in styles:
+                          subset = [c for c in valid if c.get('style') == style and rank_value(c) is not None]
+                          if not subset:
+                              continue
+                          b = max(subset, key=rank_value)
+                          tp_s = f'TP{b["tp"]}%' if b['tp'] else '无TP'
+                          tr_s = f'Trail-{b["tr"]}%' if b['tr'] else '无Trail'
+                          lines.append(
+                              f'- {style_label(style, b.get("style_label", ""))}: {period_label(b.get("period", ""))} / {b["hold"]}天 / {sl_label(b["sl"])} / {tp_s} / {tr_s}，'
+                              f'现金收益 {fmt(b.get("cash_return"), "+.2f")}%'
+                          )
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(lines)}})
+
+                  baseline_lines = fixed_hold_baseline_lines(valid, periods)
+                  if baseline_lines:
+                      elements.append({'tag': 'hr'})
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(baseline_lines)}})
+
+                  # 参数梯队完整排名拆成后续轻量卡片，避免飞书 100KB 单卡上限。
+                  elements.append({'tag': 'hr'})
+                  ranking_cards = split_ranking_cards(ranked, best, periods, 'blue' if (rank_value(best) or 0) > 0 else 'orange')
+                  elements.append({'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'**参数梯队表**: 共 {len(ranked)} 组，已拆分为 {len(ranking_cards)} 张后续卡片发送，避免飞书单卡 100KB 上限。'}})
+
+                  # 夏普矩阵（每格取 TP/Trail 最优）
+                  holds = sorted(set(c['hold'] for c in cells))
+                  sls = sorted(set(c['sl'] for c in cells))
+                  agg = {}
+                  for c in cells:
+                      key = (c['hold'], c['sl'])
+                      if c.get('sharpe') is not None:
+                          if key not in agg or c['sharpe'] > agg[key]['sharpe']:
+                              agg[key] = c
+
+                  if len(holds) > 1 and len(sls) > 1:
+                      elements.append({'tag': 'hr'})
+                      elements.append({'tag': 'div', 'text': {'tag': 'lark_md',
+                          'content': '**最优夏普矩阵** (每格取 TP/Trail 最优)'}})
+                      # Header row
+                      hdr_cols = [{'tag': 'column', 'width': 'weighted', 'weight': 1, 'elements': [
+                          {'tag': 'div', 'text': {'tag': 'lark_md', 'content': '**持有\\\\SL**'}}]}]
+                      for s in sls:
+                          hdr_cols.append({'tag': 'column', 'width': 'weighted', 'weight': 1, 'elements': [
+                              {'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'**{sl_axis_label(s)}**'}}]})
+                      elements.append({'tag': 'column_set', 'flex_mode': 'stretch',
+                          'background_style': 'grey', 'columns': hdr_cols})
+                      # Data rows
+                      for h in holds:
+                          row_cols = [{'tag': 'column', 'width': 'weighted', 'weight': 1, 'elements': [
+                              {'tag': 'div', 'text': {'tag': 'lark_md', 'content': f'**{h}天**'}}]}]
+                          for s in sls:
+                              c = agg.get((h, s))
+                              v = fmt(c.get('sharpe') if c else None, '.3f')
+                              is_b = c and c.get('period') == best.get('period') and c.get('style') == best.get('style') and c.get('hold') == best.get('hold') and c.get('sl') == best.get('sl') and c.get('tp') == best.get('tp') and c.get('tr') == best.get('tr')
+                              cell_text = f'**{v}** 🏆' if is_b and v != '-' else v
+                              row_cols.append({'tag': 'column', 'width': 'weighted', 'weight': 1, 'elements': [
+                                  {'tag': 'div', 'text': {'tag': 'lark_md', 'content': cell_text}}]})
+                          elements.append({'tag': 'column_set', 'flex_mode': 'stretch', 'columns': row_cols})
+
+          template = 'blue' if (best and (rank_value(best) or 0) > 0) else 'orange' if cells else 'red'
+          ok = post_card('📊 Backtest Grid 回测完成', template, elements)
+          for idx, card_elements in enumerate(trade_cards, 1):
+              ok = post_card(f'📊 Backtest Grid 最优交易记录 {idx}/{len(trade_cards)}', 'blue', card_elements) and ok
+          for idx, card_elements in enumerate(ranking_cards, 1):
+              ok = post_card(f'📊 Backtest Grid 参数梯队 {idx}/{len(ranking_cards)}', 'blue', card_elements) and ok
+          if not ok:
+              raise SystemExit(1)
+          PYEOF
+
+      - name: Notify on failure
+        if: failure()
+        run: |
+          export RUN_URL='${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
+          python3 - <<'PYEOF'
+          import os, urllib.request, json
+          url = os.environ.get('FEISHU_WEBHOOK_URL', '')
+          if not url:
+              print('FEISHU_WEBHOOK_URL 未配置，跳过失败通知')
+              exit(0)
+          run_url = os.environ.get('RUN_URL', '')
+          content = '**Backtest Grid 回测失败**\n**Run**: ' + run_url
+          payload = {
+              'msg_type': 'interactive',
+              'card': {
+                  'header': {'title': {'tag': 'plain_text', 'content': '❌ Backtest Grid 失败'}, 'template': 'red'},
+                  'elements': [{'tag': 'div', 'text': {'tag': 'lark_md', 'content': content}}],
+              },
+          }
+          data = json.dumps(payload).encode('utf-8')
+          req = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
+          try:
+              urllib.request.urlopen(req, timeout=15)
+          except Exception as e:
+              print(f'通知失败: {e}')
+          PYEOF

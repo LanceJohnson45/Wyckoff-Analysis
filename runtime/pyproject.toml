@@ -1,0 +1,92 @@
+[project]
+name = "youngcan-wyckoff-analysis"
+version = "0.9.234"
+requires-python = ">=3.11.5"
+description = "Wyckoff method quantitative analysis system for A-shares, Hong Kong stocks, and US stocks"
+readme = "README.md"
+license = "AGPL-3.0-only"
+authors = [{ name = "youngcan" }]
+keywords = ["wyckoff", "stock", "a-share", "quantitative", "agent"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+    "akshare>=1.18.9,<2.0",
+    "baostock",
+    "efinance>=0.2.0",
+    "tushare>=1.2.89,<2.0",
+    "pandas>=2.2.0,<3.0",
+    "google-genai>=2.0.0",
+    "requests>=2.31.0",
+    "urllib3>=2.7.0",
+    "idna>=3.15",
+    "certifi>=2026.10.18",
+    "python-dotenv>=1.0.0",
+    "supabase>=2.0.0,<3.0",
+    # httpx 建客户端时会为 ALL_PROXY=socks5://… 挂 SOCKS transport，缺 socksio 直接抛 ImportError
+    "httpx[socks]>=0.27,<1.0",
+    "matplotlib>=3.8.0",
+    "pillow>=13",
+    "rich>=13.0.0",
+    "textual>=0.50.0",
+    "anthropic>=0.30.0",
+    "openai>=1.30.0",
+    "litellm>=1.83.11",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# The public server and external client use SDK v1 APIs; v2 needs an explicit migration.
+mcp = ["mcp>=1.28.0,<2.0", "starlette>=1.0.1", "jsonschema>=4.20"]
+wbt = ["wbt>=0.1.6"]
+browser = ["playwright>=1.49"]
+dev = ["pytest>=7.0", "ruff==0.16.2", "pre-commit>=3.7.0"]
+
+[project.scripts]
+wyckoff = "cli.__main__:main"
+wyckoff-mcp = "mcp_server:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["mcp_server"]
+
+[tool.setuptools.packages.find]
+include = ["agents*", "cli*", "core*", "integrations*", "llmdoc*", "tools*", "utils*", "scripts*", "workflows*"]
+
+[tool.setuptools.package-data]
+llmdoc = ["*.json", "*.md", "cases/*.md"]
+
+[tool.setuptools.data-files]
+"share/youngcan-wyckoff-analysis" = ["CHANGELOG.md"]
+"share/youngcan-wyckoff-analysis/config/profiles" = ["config/profiles/a_share_prod.yml"]
+"share/youngcan-wyckoff-analysis/data" = ["data/stock_list_cache.json"]
+"share/youngcan-wyckoff-analysis/market_universes" = [
+    "data/market_universes/*.json",
+    "data/market_universes/*.txt",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# litellm 到 1.108.0 仍声明 filelock<4；4.2.1 才补上 ReadWriteLock 被符号链接带走的问题。override 只抬解析结果。
+override-dependencies = ["filelock>=4.2.1"]
+constraint-dependencies = ["pyasn1>=0.6.5", "virtualenv>=21.14.9,<21.15"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501", "E402", "E741", "B904", "B905"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["supabase"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "S101"]
