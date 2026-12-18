@@ -18,11 +18,14 @@ function fetchCall(): [string, RequestInit] {
   return mock.mock.calls[0] as [string, RequestInit]
 }
 
+const auth = vi.hoisted(() => ({ userId: 'owner-1' }))
+
 afterEach(() => {
+  auth.userId = 'owner-1'
   vi.unstubAllGlobals()
 })
 
-vi.mock('../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'owner' } } }) } } }))
+vi.mock('../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'owner', user: { id: auth.userId } } } }) } } }))
 
 describe('streamLLMResponse', () => {
   it('sends personal reports to the same origin with session authorization only', async () => {
@@ -35,6 +38,21 @@ describe('streamLLMResponse', () => {
     expect(JSON.parse(String(init.body))).toMatchObject({ model: 'compare', stream: true })
   })
 
+  it('reuses report cache sessions and isolates users, scenes, models and gateways', async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}', '']))
+    vi.stubGlobal('fetch', send)
+    const config: LLMConfig = { scene: 'analysis', provider: 'openai', api_key: '', model: 'gemini-4-argon', base_url: 'https://opencode.ai/inference/go/openai/v1' }
+    const call = (choice = config, content = '证据') => streamLLMResponse(choice, [{ role: 'user', content }])
+    await call(); await call(config, '新证据')
+    await call({ ...config, scene: 'battle' }); await call({ ...config, model: 'other' })
+    await call({ ...config, base_url: 'https://models.example.org/v1' }); await call({ ...config, provider: 'gemini' })
+    auth.userId = 'owner-2'; await call()
+    const ids = send.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-Report-ID'))
+    expect(ids[0]).toBe(ids[1])
+    expect(new Set([ids[0], ...ids.slice(2)]).size).toBe(6)
+    expect(JSON.parse(String(send.mock.calls[1]?.[1]?.body)).messages).toEqual([{ role: 'user', content: '新证据' }])
+    expect(ids.every(id => id && !id.includes('owner-'))).toBe(true)
+  })
   it('streams OpenAI-compatible chat completions', async () => {
     const config: LLMConfig = {
       api_key: 'openai-key',

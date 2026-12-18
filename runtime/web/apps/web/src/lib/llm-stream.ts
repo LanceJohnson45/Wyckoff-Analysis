@@ -34,6 +34,16 @@ export interface LLMStreamStatus {
   nextModel?: string
 }
 
+const reportSessions = new Map<string, string>()
+
+function reportSessionId(config: LLMConfig, userId?: string): string {
+  if (!userId) return crypto.randomUUID()
+  const key = JSON.stringify([userId, config.scene, config.provider, config.model, config.base_url])
+  const id = reportSessions.get(key) ?? crypto.randomUUID()
+  reportSessions.set(key, id)
+  return id
+}
+
 const DEEPSEEK_MAX_SEGMENTS = 3
 const DEEPSEEK_CONTINUATION_PROMPT = '继续完成上一段回答，不要重复已经给出的内容。'
 
@@ -46,7 +56,6 @@ export async function streamLLMResponse(
   const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
   const maxSegments = officialDeepSeek && protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
   const initialMaxTokens = Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
-  const reportId = config.scene ? crypto.randomUUID() : undefined
   let requestMessages = [...messages]
   let result = ''
 
@@ -55,10 +64,11 @@ export async function streamLLMResponse(
       ? Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
       : opts.maxTokens
     const request = buildStreamRequest(config, requestMessages, { ...opts, maxTokens }, protocol)
-    if (config.scene && reportId) {
+    if (config.scene) {
       const { supabase } = await import('./supabase')
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) throw new Error('请重新登录')
+      const reportId = reportSessionId(config, session.user?.id)
       request.url = `/api/reports/${config.scene}`
       request.headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, 'X-Report-ID': reportId }
     }

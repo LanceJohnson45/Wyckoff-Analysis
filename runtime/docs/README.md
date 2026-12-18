@@ -26,15 +26,15 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 在 `/settings#model` 填写默认供应商的密钥、模型 ID 和可信公网 HTTPS 基址。OpenAI 兼容接口填到版本路径，例如 `https://models.example.org/v1`，服务端拼接 `/chat/completions`。Anthropic 兼容接口可填到 `/v1`，服务端补齐 `/v1/messages`。仅接受公网域名和标准 HTTPS 端口，拒绝地址中的账号、密码、查询参数、片段、私网解析和重定向。域名无需预先登记。请先核对地址，模型测试会将所选密钥发送给该服务并可能计费。订阅的可用范围以供应商规定为准。
 
-OpenCode Console 的 OpenAI 兼容基址按[官方文档](https://opencode.ai/docs/console/harnesses/)区分按量和 Go 套餐。站点向官方 `/inference/` 接口发送真实客户端标识 `wyckoff-research/1.0` 和会话标识。Go 要求典型编程助手流量，投研场景请先确认授权范围。OpenAI 兼容面板会标出按量入口 `https://opencode.ai/inference/openai/v1`，点击「切换到 Go 地址」只将当前表单改为 `https://opencode.ai/inference/go/openai/v1`，保存后才生效。个人站 `/api/settings/test-model` 对模型调用失败返回 HTTP 422 和脱敏原因，提示里的 HTTP 码来自模型服务，避免反代用 HTML 替换错误详情。
+OpenCode Console 的 OpenAI 兼容基址按[官方文档](https://opencode.ai/docs/console/harnesses/)区分按量和 Go 套餐。站点向官方 `/inference/` 接口发送真实客户端标识 `wyckoff-research/1.0` 和会话标识。同一浏览器运行期间，相同用户、报告场景、供应商、模型和地址复用随机会话标识，以利网关复用提示前缀；不同用户和配置分别隔离，重新加载页面后重建标识。标识不包含密钥或用户 ID，也不保证缓存命中。Go 要求典型编程助手流量，投研场景请先确认授权范围。OpenAI 兼容面板会标出按量入口 `https://opencode.ai/inference/openai/v1`，点击「切换到 Go 地址」只将当前表单改为 `https://opencode.ai/inference/go/openai/v1`，保存后才生效。个人站 `/api/settings/test-model` 对模型调用失败返回 HTTP 422 和脱敏原因，提示里的 HTTP 码来自模型服务，避免反代用 HTML 替换错误详情。
 
 读盘室（含对话内工具）、单股分析、多股对抗和持仓诊断各选一个供应商。留空模型 ID 使用该供应商的模型，选择「跟随默认」则使用全局配置。一个密钥可配多个场景的不同模型。测试通过后仍需保存。场景覆盖保存在 `user_settings.custom_providers.__scenes`，只记录供应商与模型 ID，无需迁移。个人版调用失败不会换供应商重发。`GET /api/chat/config?scene=analysis` 查询本人场景，`POST /api/reports/{analysis|battle|portfolio}` 根据服务端保存的设置转发报告流，读盘室使用 `/api/chat`。该行为仅适用于个人 Node 站，公共 Worker 和行情代理保留原有限制。
 
 ### Gemini 请求与成本
 
-Google 官方 `https://generativelanguage.googleapis.com/v1beta/openai` 的读盘室、嵌套分析和三个报告场景共用请求适配：Gemini 2.5/3/4 系列的 Flash/Lite 在没有显式思考配置时使用 `reasoning_effort=low`；Pro 保持分析默认强度。流式请求启用 usage 回报，读盘室沿用实际 token 与缓存命中统计。OpenCode、1Route 和自定义代理保持其原有请求协议与计费方式。
+Google 官方 `https://generativelanguage.googleapis.com/v1beta/openai` 的读盘室、嵌套分析和三个报告场景共用请求适配：Gemini 2.5/3/4 系列的普通 Flash 在没有显式思考配置时使用 `reasoning_effort=low`；Lite 保留关闭或 minimal 的更低默认思考，Pro 保持分析默认强度。流式请求启用 usage 回报，读盘室沿用实际 token 与缓存命中统计。OpenCode、1Route 和自定义代理保持其原有请求协议与计费方式。
 
-连通性测试只请求简短 OK，不重试。Google 直连使用低思考、最多 1,024 输出 token，以容纳思考与可见正文；这是上限，不是固定用量。空正文返回失败。主对话关闭 SDK 的内部重试，流错误由业务层接管并保留上游状态；业务层仍仅在尚未输出且错误可重试时再尝试一次；嵌套工具沿用各自重试策略。分析输入、日线条数、输出上限、工具 thought signature 及保存的模型配置不变。
+连通性测试只请求简短 OK，不重试。Google 直连的普通 Flash/Pro 使用低思考，Lite 保留默认；最多 1,024 输出 token，以容纳思考与可见正文；这是上限，不是固定用量。空正文返回失败。主对话关闭 SDK 的内部重试，流错误由业务层接管并保留上游状态；业务层仍仅在尚未输出且错误可重试时再尝试一次；嵌套工具沿用各自重试策略。分析输入、日线条数、输出上限、工具 thought signature 及保存的模型配置不变。
 
 系统提示保持稳定，时间和实时上下文放在请求尾部，以利重复前缀进入隐式缓存；未新增显式缓存、TTL 存储收费或 Mem0 服务，也不把在线请求送入最长可等 24 小时的 Batch。缓存门槛、价格与可用模型以 [Google 兼容接口](https://ai.google.dev/gemini-api/docs/openai)、[缓存文档](https://ai.google.dev/gemini-api/docs/caching)和所用代理规定为准。文章价格不能直接换算本站节省金额；低思考对报告质量的影响须结合真实报告评估。
 

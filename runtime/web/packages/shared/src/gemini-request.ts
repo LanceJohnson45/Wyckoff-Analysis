@@ -19,9 +19,11 @@ export function patchGeminiRequestBody(
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return body
     const model = String(payload.model || '').replace(/^models\//, '')
     const thinking = /^gemini-(?:2\.5(?:-|$)|[34](?:\.|-))/.test(model)
-    const lightweight = /(?:^|-)flash(?:-|$)/.test(model)
-    // Pro keeps its reasoning default; explicit caller budgets always win.
-    if (thinking && (purpose === 'probe' || lightweight) && payload.reasoning_effort == null
+    const lite = /-lite(?:-|$)/.test(model)
+    const flash = /(?:^|-)flash(?:-|$)/.test(model)
+    // Lite already defaults to off/minimal; setting low would increase its budget.
+    // Pro keeps its analysis default; explicit caller budgets always win.
+    if (thinking && !lite && (purpose === 'probe' || flash) && payload.reasoning_effort == null
       && payload.extra_body?.google?.thinking_config == null) {
       payload.reasoning_effort = 'low'
     }
