@@ -22,6 +22,12 @@ VPS 经 `python -m workflows.market_funnel_pg` 调用上游 `run_market_funnel("
 
 启用 `systemctl enable --now wyckoff-us-funnel.timer` 后，每小时第 05、35 分钟只读核对美股表的最新日期和最大 `update_time`。报告缺失或修订标记变化时才运行筛选，在读取行情的同一事务内记录标记。日更独立执行，筛选不触发采集。补齐后可用 `systemctl start wyckoff-us-funnel` 提前检查。成功后原子替换 `/var/lib/wyckoff-screen/us_result.json`，失败保留上一次成功结果。用 `journalctl -u wyckoff-us-funnel` 查执行状态。API 进程通过共享组只读访问报告，`GET /api/market/us-screen` 仅返回本人可见的日期、覆盖数、分层数量和最多 100 条候选摘要。读盘室的快捷入口按报告日期展示，部分覆盖不能视作全市场结论。行业缺失时注意核对 L3 的行业覆盖数。
 
+### 个人站手机端与收盘复盘
+
+手机从站点根路径登录，左上角打开导航。`/m` 仅用于已有电脑配对的遥控会话。`/settings#model` 配置个人模型，未配置时仍可筛选、画线、复盘和导出。个人版 `/fib` 要求登录，A 股和美股图表均走同源日线，三年档最多 730 根。`/membership` 回到设置。未启用模拟交易时，影子账户显示状态，不调用上游账本。
+
+本人登录后，`GET /api/market/benchmarks` 显示 SPY、QQQ、IWM 最新收盘及日期，不推断风险状态。`GET /api/market/review` 默认选择最新报告，可加 `date=YYYY-MM-DD` 选择最近 30 个已发布的美股报告日期之一。筛选成功更新前将旧报告硬链接为同目录 `us-YYYY-MM-DD.json`，同日以最新成功修订为准。归档自启用后逐日积累，不重建历史。API 读取最近 90 根日线，按报告基准交易日对齐到 T+5，缺少准确报价时保留空值。跟踪和归因仅覆盖这些美股候选，信号可重叠，价格变化不含交易成本。没有上游调权或模拟成交数据时不生成替代记录。
+
 ## wxjer 运行方式
 
 在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。独立账号只需对 `public.stock_hist_cache` 与 `public.us_daily_bars` 拥有 SELECT 权限。美股和基准 ETF 只查新表。用池内大写代码精确匹配，类别股使用 `BRK.B` 这样的点号格式，不覆盖大小写混合证券，缺数不回退到旧表。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。

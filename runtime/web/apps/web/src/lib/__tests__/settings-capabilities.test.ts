@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { translate } from '../preferences'
+
 import {
   buildSettingsCapabilityRows,
   summarizeSettingsCapabilities,
@@ -6,13 +8,40 @@ import {
   type SettingsCapabilityRow,
 } from '../settings-capabilities'
 
+afterEach(() => { vi.unstubAllEnvs() })
+
 function findRow(rows: SettingsCapabilityRow[], id: SettingsCapabilityId): SettingsCapabilityRow {
   const row = rows.find((item) => item.id === id)
   expect(row).toBeDefined()
   return row!
 }
 
+describe('PostgreSQL settings', () => {
+  beforeEach(() => { vi.stubEnv('VITE_MARKET_SOURCE', 'postgresql') })
+
+  it('requires only the model and lists supported markets', () => {
+    const rows = buildSettingsCapabilityRows({ modelProviderLabel: 'DeepSeek' })
+    expect(findRow(rows, 'market-data')).toMatchObject({
+      name: 'PostgreSQL', status: 'ready', badgeLabelKeys: ['settings.marketCn', 'settings.marketUs'],
+    })
+    expect(summarizeSettingsCapabilities(rows)).toMatchObject({ missingCount: 1, hasReadingModel: false })
+  })
+
+  it.each(['zh-CN', 'en-US'] as const)('uses server data guidance in %s', (locale) => {
+    for (const key of ['analysis.marketHint', 'analysis.noKlineData', 'analysis.chartSubtitle', 'analysis.emptySubtitle', 'analysis.valueMissingSource', 'battle.subtitle', 'battle.inputHint', 'portfolio.invalidCode', 'portfolio.memberHint'] as const) {
+      expect(translate(locale, key)).not.toMatch(/TickFlow|会员|member|00700.HK/i)
+    }
+    expect(translate(locale, 'analysis.marketHint')).toContain('AAPL.US')
+  })
+})
+
 describe('settings capabilities', () => {
+  beforeEach(() => { vi.stubEnv('VITE_MARKET_SOURCE', '') })
+
+  it('keeps vendor guidance outside PostgreSQL mode', () => {
+    expect(translate('zh-CN', 'analysis.marketHint')).toContain('TickFlow')
+  })
+
   it('marks key settings missing when credentials are empty', () => {
     const rows = buildSettingsCapabilityRows({
       tickflow: '',

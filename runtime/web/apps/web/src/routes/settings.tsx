@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { ExternalLink, User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
@@ -35,7 +36,9 @@ const SETTINGS_TABS = [
 export function SettingsPage() {
   const user = useAuthStore((s) => s.user)
   const { t } = usePreferences()
-  const [activeTab, setActiveTab] = useState<SettingsTab>('capability')
+  const { hash } = useLocation()
+  const navigate = useNavigate()
+  const activeTab = SETTINGS_TABS.find(({ id }) => hash === `#${id}`)?.id ?? 'capability'
   const { toast, toastKind, showToast, clearToast } = useSettingsToast()
   const form = useSettingsForm(user?.id, showToast, clearToast)
   const connectivity = useConnectivityTests({
@@ -51,14 +54,14 @@ export function SettingsPage() {
     || (activeTab === 'capability' && form.hasUnsavedDraft)
 
   return (
-    <div className="h-full overflow-auto p-4 sm:p-6 bg-background/50">
+    <div className="h-full overflow-auto p-3 [overflow-wrap:anywhere] sm:p-6 bg-background/50">
       <div className="mx-auto max-w-5xl">
         <h1 className="mb-6 bg-gradient-to-r from-primary to-indigo-500 bg-clip-text text-2xl font-bold tracking-tight text-transparent">
           {t('settings.title')}
         </h1>
         <SettingsToast toast={toast} kind={toastKind} />
         <div className="flex flex-col md:flex-row gap-6 items-start">
-          <SettingsTabs activeTab={activeTab} onChange={setActiveTab} />
+          <SettingsTabs activeTab={activeTab} onChange={(tab) => navigate({ hash: tab }, { replace: true })} />
           <div className="flex-1 min-w-0 w-full animate-fade-in-up">
             {activeTab === 'account' && user && <AccountPanel email={user.email || ''} id={user.id} />}
             {activeTab === 'capability' && (
@@ -339,7 +342,7 @@ function SettingsToast({ toast, kind }: { toast: string; kind: 'success' | 'erro
 function SettingsTabs({ activeTab, onChange }: { activeTab: SettingsTab; onChange: (tab: SettingsTab) => void }) {
   const { t } = usePreferences()
   return (
-    <div className="flex w-full shrink-0 flex-row gap-1 overflow-auto border-b border-border pb-3 md:w-56 md:flex-col md:border-b-0 md:border-r md:pb-0 md:pr-4" role="tablist" aria-label={t('settings.title')}>
+    <div className="flex w-full shrink-0 flex-wrap gap-1 border-b border-border pb-3 md:w-56 md:flex-col md:border-b-0 md:border-r md:pb-0 md:pr-4" role="tablist" aria-label={t('settings.title')}>
       {SETTINGS_TABS.map(({ id, labelKey, Icon }) => {
         const active = activeTab === id
         return (
@@ -523,6 +526,9 @@ function CapabilityRow({ row }: { row: ReturnType<typeof buildSettingsCapability
         </div>
         <div className="mt-1 text-xs text-muted-foreground font-medium">{row.capabilityLabelKeys.map((key) => t(key)).join(' · ')}</div>
         <div className="mt-1 text-[11px] text-muted-foreground/80 leading-relaxed">{t(row.noteKey)}</div>
+        {databaseMarket && row.id === 'reading-model' && !row.isReady && (
+          <Link to="/settings#model" className="text-sm text-primary underline">{t('settings.modelConfig')}</Link>
+        )}
       </div>
       <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${statusPillClass(row.status)}`}>
@@ -556,7 +562,7 @@ function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
   const { t } = usePreferences()
   return (
     <section className="space-y-5">
-      <PromoPanel icon={<Brain size={15} />} title={t('settings.modelConfig')} body={t('settings.oneRoutePromo')} href="https://www.1route.dev/register?aff=359904261" tone="indigo" />
+      {!databaseMarket && <PromoPanel icon={<Brain size={15} />} title={t('settings.modelConfig')} body={t('settings.oneRoutePromo')} href="https://www.1route.dev/register?aff=359904261" tone="indigo" />}
       <div className="glass-panel rounded-2xl p-5 shadow-sm space-y-4">
         <div>
           <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">{t('settings.provider')}</label>
@@ -570,15 +576,16 @@ function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
         </div>
       </div>
       <div className="space-y-3">
-        {PROVIDERS.map((provider) => (
-          <ProviderDetails key={provider} provider={provider} config={configs[provider]} updateConfig={updateConfig} />
+        {(databaseMarket ? [chatProvider, ...PROVIDERS.filter((id) => id !== chatProvider)] : PROVIDERS).map((provider) => (
+          <ProviderDetails key={provider} active={databaseMarket && provider === chatProvider} provider={provider} config={configs[provider]} updateConfig={updateConfig} />
         ))}
       </div>
     </section>
   )
 }
 
-function ProviderDetails({ provider, config, updateConfig }: {
+function ProviderDetails({ provider, active, config, updateConfig }: {
+  active: boolean
   provider: Provider
   config?: ProviderConfig
   updateConfig: (provider: string, field: keyof ProviderConfig, value: string) => void
@@ -586,7 +593,7 @@ function ProviderDetails({ provider, config, updateConfig }: {
   const { t } = usePreferences()
   const hasKey = config?.api_key
   return (
-    <details className="group rounded-2xl border border-border bg-card/45 overflow-hidden [&_summary::-webkit-details-marker]:hidden">
+    <details open={active} className="group rounded-2xl border border-border bg-card/45 overflow-hidden [&_summary::-webkit-details-marker]:hidden">
       <summary className="flex items-center justify-between cursor-pointer p-4 text-xs font-bold select-none hover:bg-muted/30 transition-colors">
         <div className="flex items-center gap-2">
           <span>{PROVIDER_LABELS[provider]}</span>
@@ -597,7 +604,7 @@ function ProviderDetails({ provider, config, updateConfig }: {
         </span>
       </summary>
       <div className="space-y-4 border-t border-border/50 p-4 bg-muted/10">
-        {provider === '1route' && <OneRouteInvite />}
+        {!databaseMarket && provider === '1route' && <OneRouteInvite />}
         <Input label={t('settings.apiKey')} type="password" value={config?.api_key || ''} onChange={(value) => updateConfig(provider, 'api_key', value)} placeholder="sk-..." />
         <Input label={t('settings.model')} value={config?.model || ''} onChange={(value) => updateConfig(provider, 'model', value)} placeholder={PROVIDER_DEFAULT_MODELS[provider]} />
         <Input label={t('settings.baseUrl')} value={config?.base_url || ''} onChange={(value) => updateConfig(provider, 'base_url', value)} placeholder={PROVIDER_BASE_URLS[provider]} />

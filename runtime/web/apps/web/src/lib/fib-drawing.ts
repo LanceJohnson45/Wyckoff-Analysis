@@ -1,6 +1,7 @@
 import { isCnSymbol } from '@wyckoff/shared'
 import { matchesSelectedQuery } from '@/components/stock-search-box'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
+import { databaseMarket, fetchDatabaseKline } from '@/lib/kline'
 
 /** Same window as `core/channel_geometry.py` DEFAULT_WINDOW. Levels are measured
  *  upward from the window low, matching `_fib_room` / FIB_EXTENSION (赚钱空间).
@@ -9,6 +10,9 @@ export const FIB_LOOKBACK = 120
 export const FIB_MIN_BARS = 20
 /** 3 calendar years of A-share sessions, plus a short buffer. */
 export const FIB_HISTORY_BARS = 1200
+export const FIB_DATABASE_LIMIT = 730
+const DATABASE_COUNTS = { d120: FIB_LOOKBACK, month: 31, m6: 185, y1: 367, y3: FIB_DATABASE_LIMIT }
+const US_TICKER = /^[A-Z][A-Z0-9]{0,15}([.-][A-Z0-9]{1,6})?$/
 
 export const FIB_PRESETS = ['d120', 'month', 'm6', 'y1', 'y3'] as const
 export type FibPreset = (typeof FIB_PRESETS)[number]
@@ -153,8 +157,17 @@ export function fibPricePrecision(price: number): number {
 }
 
 export async function resolveFibTarget(raw: string, selected: StockSearchResult | null): Promise<FibTarget | null> {
-  const stock = matchesSelectedQuery(raw, selected, 'analysis') ? selected : await resolveStockQuery(raw)
-  const code = normalizeAshareCode(stock?.analysisCode || raw)
+  const input = raw.trim().toUpperCase()
+  const direct = databaseMarket && (/^\d{6}(\.(SH|SZ|BJ))?$/.test(input) || US_TICKER.test(input.replace(/\.US$/, '')))
+  const stock = matchesSelectedQuery(raw, selected, 'analysis') ? selected : direct ? null : await resolveStockQuery(raw)
+  const symbol = (stock?.analysisCode || input).toUpperCase()
+  if (databaseMarket) {
+    const ticker = symbol.replace(/\.US$/, '')
+    if (US_TICKER.test(ticker)) return { code: symbol, name: stock?.name || '', tvSymbol: `US:${ticker}` }
+    if (!/^\d{6}(\.(SH|SZ|BJ))?$/.test(symbol)) return null
+    return { code: symbol, name: stock?.name || '', tvSymbol: tradingViewSymbol(symbol) ?? `BSE:${symbol.slice(0, 6)}` }
+  }
+  const code = normalizeAshareCode(symbol)
   const tvSymbol = tradingViewSymbol(code)
   if (!tvSymbol) return null
   return { code, name: stock?.name || '', tvSymbol }
@@ -167,14 +180,19 @@ export async function buildFibChartView(
   fetcher: typeof fetch = globalThis.fetch,
   now = new Date(),
 ): Promise<FibChartResult> {
-  const target = await resolveFibTarget(raw, selected)
-  if (!target) return { ok: false, reason: 'unsupported' }
   try {
-    const bars = await fetchPublicDailyBars(target.code, fetcher)
+    const target = await resolveFibTarget(raw, selected)
+    if (!target) return { ok: false, reason: 'unsupported' }
+    const bars = databaseMarket
+      ? await fetchDatabaseKline(target.code, DATABASE_COUNTS[preset])
+      : await fetchPublicDailyBars(target.code, fetcher)
     const drawing = computeFibDrawing(bars, preset, now)
     if (!drawing) return { ok: false, reason: 'short' }
     return { ok: true, view: { ...target, drawing, bars: barsForPreset(bars, preset, now) } }
-  } catch {
+  } catch (error) {
+    if (databaseMarket && error instanceof Error && error.message.endsWith('缺少有效日线')) {
+      return { ok: false, reason: 'short' }
+    }
     return { ok: false, reason: 'fetch' }
   }
 }

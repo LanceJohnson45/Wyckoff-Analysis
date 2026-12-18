@@ -102,6 +102,17 @@ def refresh_us_screen(directory: Path) -> None:
     result = run_market_funnel("us", output=str(output))
     if not result.get("ok"):
         raise RuntimeError("美股筛选失败，保留原报告")
+    try:
+        previous = json.loads(report.read_text(encoding="utf-8"))
+        previous_date = date.fromisoformat(previous["fetch_stats"]["as_of"])
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        previous_date = None
+    if previous_date and previous.get("ok"):
+        # The refresh always replaces the inode, so a link keeps the last published revision intact.
+        archived = directory / "previous.json"
+        archived.unlink(missing_ok=True)
+        archived.hardlink_to(report)
+        archived.replace(directory / f"us-{previous_date.isoformat()}.json")
     output.with_suffix(".md").replace(directory / "us_report.md")
     output.replace(report)
 

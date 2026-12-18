@@ -70,6 +70,7 @@ export function buildSettingsCapabilityRows(input: SettingsCapabilityInput): Set
   return [
     import.meta.env.VITE_MARKET_SOURCE === 'postgresql' ? buildCredentialRow({
       ...MARKET_DATA_CAPABILITY, name: 'PostgreSQL', noteKey: 'settings.pgDaily',
+      badgeLabelKeys: ['settings.marketCn', 'settings.marketUs'],
       capabilityLabelKeys: ['settings.capabilityDailyKline', 'settings.capabilityCrossMarket'],
     }, true, true, true) : buildCredentialRow(
       MARKET_DATA_CAPABILITY,

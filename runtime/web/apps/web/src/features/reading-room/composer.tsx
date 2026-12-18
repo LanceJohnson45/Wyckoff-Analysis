@@ -48,7 +48,7 @@ function ComposerInput({ value, onInput }: { value: string; onInput: (value: str
       onChange={(e) => onInput(e.target.value)}
       placeholder={t('chat.placeholder')}
       aria-label={t('chat.placeholder')}
-      className="flex-1 bg-transparent px-1.5 py-2 text-sm outline-none text-foreground placeholder:text-muted-foreground/60 font-semibold"
+      className="min-w-0 flex-1 bg-transparent px-1.5 py-2 text-base sm:text-sm outline-none text-foreground placeholder:text-muted-foreground/60 font-semibold"
     />
   )
 }

@@ -95,7 +95,7 @@ export function ChatPage() {
     setModelStatus(null)
   }, [conversations.activeId, activeConversationRef, clearLlmUsage, setRunCheckpoint])
   const runRecords = useMemo(() => buildRunRecords(chat.messages, t), [chat.messages, t])
-  useAutoScroll(scrollRef, activeTab === 'chat' ? chat.messages : [], activeTab === 'chat' && loading, activeTab === 'chat' ? queue.messages.length : 0)
+  useAutoScroll(scrollRef, activeTab === 'chat' ? chat.messages : null, loading, queue.messages.length)
 
   const handleSubmit = useSubmitHandler({
     chat,

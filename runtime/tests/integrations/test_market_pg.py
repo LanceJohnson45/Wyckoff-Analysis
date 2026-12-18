@@ -152,8 +152,10 @@ def test_funnel_uses_one_day_and_reports_missing(pg, tmp_path, monkeypatch):
     with psycopg.connect(os.environ["WYCKOFF_MARKET_DSN"]) as conn:
         conn.execute("UPDATE public.us_daily_bars SET update_time = now() WHERE symbol='BRK.B' AND date='2026-12-15'")
     assert us_screen_due(report)
+    original = report.read_bytes()
     refresh_us_screen(tmp_path)
     assert not us_screen_due(report)
+    assert (tmp_path / "us-2026-12-16.json").read_bytes() == original
     before = report.read_bytes()
     monkeypatch.setattr("workflows.market_funnel_job.run_market_funnel", lambda *a, **kw: {"ok": False})
     refresh_us_screen(tmp_path)

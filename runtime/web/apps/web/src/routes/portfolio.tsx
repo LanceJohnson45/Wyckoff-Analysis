@@ -4,6 +4,7 @@ import { Loader2, LayoutDashboard, Plus, Save, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { WyckoffLoading } from '@/components/loading'
+import { Link } from 'react-router'
 import { usePreferences } from '@/lib/preferences'
 import { loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback } from '@/lib/llm-stream'
@@ -79,6 +80,7 @@ export function PortfolioPage() {
 }
 
 function PortfolioPageContent() {
+  const { t } = usePreferences()
   const user = useAuthStore((s) => s.user)
   const portfolioData = usePortfolioData(user?.id)
   const fullDiag = useFullDiagnosisRunner()
@@ -97,10 +99,12 @@ function PortfolioPageContent() {
 
   const cloudWritable = canPersistCloudPortfolio(portfolioData.loaded)
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-5 p-6">
+    <div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5 p-3 [overflow-wrap:anywhere] sm:p-6">
       <PageHeader />
       {portfolioData.loadError && <UpgradeNotice message={portfolioData.loadError} />}
-      {fullDiag.error && <UpgradeNotice message={fullDiag.error} />}
+      {fullDiag.error === 'missing-model' ? (
+        <Link className="text-sm text-primary underline" to="/settings#model">{t('portfolio.missingModel')}</Link>
+      ) : fullDiag.error && <UpgradeNotice message={fullDiag.error} />}
       {portfolioData.isPlanetMember ? (
         <ManualInput
           portfolio={databaseDraft}
@@ -123,7 +127,7 @@ function PortfolioPageContent() {
         />
       ) : (
         <>
-          <PlanetMembershipHint messageKey="portfolio.memberHint" />
+          {databaseMarket ? <p className="text-sm text-muted-foreground">{t('portfolio.memberHint')}</p> : <PlanetMembershipHint messageKey="portfolio.memberHint" />}
           <ManualInput portfolio={manualPortfolio} fullLoading={fullDiag.loading} progress={fullDiag.progress} onChange={setManualPortfolio} onDiagnosis={() => fullDiag.run(manualPortfolio)} />
         </>
       )}
@@ -184,7 +188,7 @@ function useFullDiagnosisRunner() {
     resetDiagnosisState(setError, setResult, setStreamingReport, setLoading, setProgress, total)
     try {
       const [configs, keys] = await Promise.all([loadLLMConfigCandidates(user.id), getUserDataKeys(user.id)])
-      if (configs.length === 0) throw new Error(t('portfolio.missingModel'))
+      if (configs.length === 0) return setError(databaseMarket ? 'missing-model' : t('portfolio.missingModel'))
       setModel(configs[0]?.model || 'unknown')
 
       setProgress({ step: 'kline', fetched: 0, total })
@@ -386,7 +390,7 @@ function ManualInput({
 
   return (
     <section className="rounded-lg border border-border">
-      <div className="flex items-center justify-between border-b border-border bg-muted/30 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 p-4">
         <div className="flex flex-wrap items-end gap-4">
           <div className="space-y-1">
             <label className="text-sm font-medium">{t('portfolio.freeCash')}</label>
@@ -599,8 +603,8 @@ function PnLTable({ positions, stats }: { positions: PositionPnL[]; stats: FullD
   const totalAssets = stats.totalMarket + stats.freeCash
   const cashWeight = totalAssets > 0 ? (stats.freeCash / totalAssets) * 100 : 0
   return (
-    <div className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="w-full whitespace-nowrap text-sm">
         <thead className="bg-muted/40">
           <tr>
             {['代码', '名称', '股数', '成本', '现价', '市值', '浮盈', '仓位'].map((h) => (

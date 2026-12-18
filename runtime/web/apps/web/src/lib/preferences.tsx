@@ -395,7 +395,7 @@ const ZH = {
   'export.batchMode': '批量导出',
   'export.symbolPlaceholder': '华勤 / 601318 / AAPL.US / 00700.HK',
   'export.batchSymbols': '批量代码',
-  'export.batchHint': '批量模式支持粘贴混合文本，自动提取并去重，单次最多 6 个标的。A股、ETF、指数可用 6 位代码或带 .SH/.SZ/.BJ 后缀，港股/美股使用 TickFlow 标准代码。',
+  'export.batchHint': '批量模式支持粘贴混合文本，自动提取并去重，单次最多 6 个标的。A股、ETF、指数可用 6 位代码或带 .SH/.SZ/.BJ 后缀，港股/美股使用带市场后缀的代码，如 00700.HK、AAPL.US。',
   'export.days': '回溯天数',
   'export.endOffset': '结束偏移',
   'export.adjust': '复权',
@@ -888,7 +888,7 @@ const EN: Record<keyof typeof ZH, string> = {
   'export.batchMode': 'Batch export',
   'export.symbolPlaceholder': 'Huaqin / 601318 / AAPL.US / 00700.HK',
   'export.batchSymbols': 'Batch symbols',
-  'export.batchHint': 'Batch mode accepts pasted mixed text, extracts and de-duplicates symbols, and supports up to 6 symbols per run. A-shares, ETFs, and indexes can use 6-digit codes or .SH/.SZ/.BJ suffixes; HK/US symbols use TickFlow format.',
+  'export.batchHint': 'Batch mode accepts pasted mixed text, extracts and de-duplicates symbols, and supports up to 6 symbols per run. A-shares, ETFs, and indexes can use 6-digit codes or .SH/.SZ/.BJ suffixes; use market suffixes such as 00700.HK and AAPL.US.',
   'export.days': 'Lookback days',
   'export.endOffset': 'End offset',
   'export.adjust': 'Adjustment',
@@ -1044,8 +1044,25 @@ export function usePreferences(): PreferencesContextValue {
   return context
 }
 
-function translate(locale: Locale, key: TranslationKey, vars?: TranslateVars): string {
-  const template = (locale === 'en-US' ? EN : ZH)[key] || ZH[key]
+const pgSymbolHint = ['A 股请输入 6 位代码，美股如 AAPL.US。', 'Use six digits for A-shares or a US symbol such as AAPL.US.'] as const
+const pgCopy: Partial<Record<TranslationKey, readonly [string, string]>> = {
+  'analysis.exampleCode': ['A 股 601318 · 美股 AAPL.US', 'A-share 601318 · US AAPL.US'],
+  'analysis.searchPlaceholder': ['输入名称或代码，如 601318、AAPL.US', 'Name or code, e.g. 601318 or AAPL.US'],
+  'analysis.invalidStockCode': pgSymbolHint,
+  'analysis.marketHint': pgSymbolHint,
+  'analysis.noKlineData': ['未查到该标的的日线，请核对代码或稍后重试。', 'No daily bars found. Check the symbol or try again later.'],
+  'analysis.chartSubtitle': ['K 线和技术指标基于服务器收盘日线。', 'Charts and indicators use daily closing data from the server.'],
+  'analysis.emptySubtitle': ['服务器提供收盘日线，生成报告需配置模型。', 'Daily bars come from the server. Reports require a configured model.'],
+  'analysis.valueMissingSource': ['当前数据源未提供该标的的基本面数据。', 'No fundamentals are available for this symbol.'],
+  'portfolio.invalidCode': pgSymbolHint,
+  'portfolio.memberHint': ['手动录入的持仓仅在当前会话中使用。', 'Manual positions are used only in this session.'],
+  'battle.subtitle': ['根据收盘日线比较多只股票的相对强弱，生成威科夫分析报告。', 'Compare relative strength using daily bars and generate a Wyckoff report.'],
+  'battle.inputHint': ['用换行、空格或逗号分隔，如 601318、AAPL.US。', 'Separate symbols such as 601318 and AAPL.US with spaces, commas or line breaks.'],
+}
+
+export function translate(locale: Locale, key: TranslationKey, vars?: TranslateVars): string {
+  const pgText = import.meta.env.VITE_MARKET_SOURCE === 'postgresql' ? pgCopy[key] : undefined
+  const template = pgText?.[locale === 'en-US' ? 1 : 0] ?? (locale === 'en-US' ? EN : ZH)[key] ?? ZH[key]
   if (!vars) return template
   return template.replace(/\{(\w+)\}/g, (match, name) => {
     const value = vars[name]

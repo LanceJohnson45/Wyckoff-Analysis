@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { marketKey } from '../services/market-reader'
 import { marketRoutes } from './market'
 
@@ -7,7 +7,39 @@ vi.mock('@supabase/supabase-js', () => ({
 }))
 
 const readReport = vi.hoisted(() => vi.fn())
-vi.mock('node:fs/promises', () => ({ readFile: readReport }))
+vi.mock('node:fs/promises', () => ({ readFile: readReport, readdir: async () => ['us-2026-12-15.json', 'next.json'] }))
+
+beforeEach(() => { readReport.mockReset() })
+
+describe('private review', () => {
+  const MARKET = vi.fn(async () => ({
+    'SPY.US': [10, 11, 12, 13, 14, 15].map((close, i) => ({ date: `2026-12-${10 + i}`, close })),
+    'A.US': [{ date: '2026-12-10', close: 10 }, { date: '2026-12-14', close: 12 }],
+  }))
+  const request = (path: string, token = 'owner') => marketRoutes.request(path, {
+    headers: { Authorization: `Bearer ${token}` },
+  }, { OWNER_USER_ID: 'owner', SUPABASE_URL: 'https://example.invalid', SUPABASE_ANON_KEY: 'test', MARKET })
+
+  it('rejects unauthorized users and invalid dates before reading reports', async () => {
+    expect((await request('/review', 'other')).status).toBe(401)
+    expect((await request('/review?date=../file')).status).toBe(400)
+    expect(MARKET).not.toHaveBeenCalled()
+  })
+  it('does not fill missing fifth-session prices with an earlier quote', async () => {
+    readReport.mockResolvedValueOnce(JSON.stringify({
+      ok: true, market: 'us', universe_symbol_count: 2, quote_count: 2, selected_count: 2, fetched_count: 2,
+      fetch_stats: { as_of: '2026-12-10', source: 'postgresql', missing_quotes: 0 },
+      metrics: { layer1: 2, layer2: 2, layer3: 2, total_hits: 2, benchmark_symbol: 'SPY.US', sector_coverage: 0 },
+      top_candidates: ['A.US', 'SPY.US'].map(symbol => ({ symbol, name: '', triggers: [], raw_triggers: [], score: 1 })),
+    }))
+    const response = await request('/review')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      dates: ['2026-12-10'], asOf: '2026-12-10', through: '2026-12-15',
+      rows: [{ symbol: 'A.US', initial: 10, last: null }, { symbol: 'SPY.US', initial: 10, last: 15 }],
+    })
+  })
+})
 
 describe('latest US close screen', () => {
   const fetchScreen = (token: string) => marketRoutes.request('/us-screen', {

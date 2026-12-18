@@ -17,9 +17,9 @@ export function FibChartPanel({ view, loading, theme }: { view: FibChartView | n
   const cover = loading || (Boolean(view) && !chartReady)
 
   return (
-    <div className="relative mt-4 min-h-[420px] flex-1">
-      <div className="flex h-full min-h-[420px] flex-col gap-3 lg:flex-row">
-        <div className="relative min-h-[420px] min-w-0 flex-1 overflow-hidden rounded-xl border border-border">
+    <div className="relative mt-4 shrink-0 lg:min-h-[420px] lg:flex-1">
+      <div className="flex flex-col gap-3 lg:h-full lg:flex-row">
+        <div className="relative h-[clamp(320px,50dvh,480px)] min-w-0 overflow-hidden rounded-xl border border-border lg:h-auto lg:flex-1">
           {view && (
             <FibPriceChart
               bars={view.bars}

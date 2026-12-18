@@ -1,5 +1,5 @@
 export type { UserSettings, PortfolioState, Position, TradeOrder } from './types'
-export { usScreen } from './us-screen'
+export { benchmarks, usScreen, usReview } from './us-screen'
 export {
   ALLOWED_MODEL_BASE_URLS,
   ALLOWED_PROXY_TARGET_ORIGINS,

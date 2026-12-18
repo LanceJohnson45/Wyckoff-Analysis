@@ -1,23 +1,16 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMarketReport } from '@/lib/use-market-report'
 import { usScreen } from '@wyckoff/shared'
 import { usePreferences } from '@/lib/preferences'
 
-export function UsScreen({ token, userId }: { token: string; userId: string }) {
+export function UsScreen() {
   const zh = usePreferences().locale === 'zh-CN'
-  const { data, isPending, refetch } = useQuery({
-    queryKey: ['us-screen', userId], staleTime: 60_000, retry: false,
-    queryFn: async ({ signal }) => {
-      const res = await fetch('/api/market/us-screen', { signal, headers: { Authorization: `Bearer ${token}` } })
-      if (!res.ok) throw new Error('Screen unavailable')
-      return usScreen.parse(await res.json())
-    },
-  })
+  const { data, isPending, refetch } = useMarketReport('us-screen', usScreen.parse)
   if (!data) return <button type="button" className="p-2 text-sm text-muted-foreground" disabled={isPending} onClick={() => void refetch()}>
     {isPending ? (zh ? '正在读取美股筛选…' : 'Loading US screen…') : (zh ? '美股筛选暂不可用，点击重试' : 'US screen unavailable. Retry')}
   </button>
   const { metrics: m, fetch_stats: stats, top_candidates: rows } = data
   return (
-    <details className="max-h-[36vh] basis-full overflow-auto border-t border-border pt-2 text-sm">
+    <details className="max-h-[36dvh] min-w-0 basis-full overflow-auto overscroll-contain break-words border-t border-border pt-2 text-sm">
       <summary className="cursor-pointer font-medium">
         {zh ? '美股 Wyckoff 收盘筛选' : 'US Wyckoff close'} · {stats.as_of} · {zh ? '报价' : 'Quotes'} {data.quote_count}/{data.universe_symbol_count}
         {stats.missing_quotes > 0 && <span className="ml-2 text-amber-700 dark:text-amber-300">{zh ? '部分覆盖' : 'Partial coverage'}</span>}

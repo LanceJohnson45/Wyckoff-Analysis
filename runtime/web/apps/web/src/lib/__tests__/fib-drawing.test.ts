@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StockSearchResult } from '../market-search'
 import {
   buildFibChartView,
@@ -171,6 +171,47 @@ describe('buildFibChartView', () => {
     expect(result.view.bars[0]?.open).toBeGreaterThan(0)
     expect(result.view.drawing.levels.map((level) => level.ratio)).toContain(0.382)
     expect(formatFibPrice(result.view.drawing.swingHigh)).toMatch(/^\d+\.\d+$/)
+  })
+})
+
+describe('PostgreSQL Fibonacci', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.doUnmock('../supabase')
+    vi.resetModules()
+  })
+
+  async function database(response: Response) {
+    vi.resetModules()
+    vi.stubEnv('VITE_MARKET_SOURCE', 'postgresql')
+    vi.doMock('../supabase', () => ({ supabase: { auth: {
+      getSession: async () => ({ data: { session: { access_token: 'test-token' } } }),
+    } } }))
+    const request = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', request)
+    return { request, ...await import('../fib-drawing') }
+  }
+
+  it.each(['600519', '832735.BJ', 'AAPL.US', 'BRK.B', 'BRK.B.US'])('uses only authenticated same-origin bars for %s', async (symbol) => {
+    const { request, buildFibChartView } = await database(Response.json({ data: risingBars(25) }))
+    const result = await buildFibChartView(symbol.toLowerCase(), null, 'y3', fetch, new Date(2026, 8, 23))
+    expect(request).toHaveBeenCalledExactlyOnceWith(`/api/market/daily?symbol=${symbol}&count=730`, {
+      headers: { Authorization: 'Bearer test-token' },
+    })
+    expect(result).toMatchObject({ ok: true, view: { code: symbol, drawing: { bars: 25, swingHigh: 35 } } })
+  })
+
+  it('rejects a short database window without a second request', async () => {
+    const { request, buildFibChartView } = await database(Response.json({ data: risingBars(10) }))
+    await expect(buildFibChartView('BRK.B', null)).resolves.toEqual({ ok: false, reason: 'short' })
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[404, 'short'], [503, 'fetch']] as const)('handles HTTP %i without vendor fallback', async (status, reason) => {
+    const { request, buildFibChartView } = await database(new Response(null, { status }))
+    await expect(buildFibChartView('600519', cn('600519', '贵州茅台'))).resolves.toEqual({ ok: false, reason })
+    expect(request).toHaveBeenCalledTimes(1)
   })
 })
 

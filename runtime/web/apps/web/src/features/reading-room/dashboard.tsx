@@ -46,7 +46,7 @@ function ReadingRoomHero({ recordCount }: { recordCount: number }) {
             {t('chat.emptyTitle')}。先定市场先验，再把持仓、候选、尾盘和归因串成一张当日操作清单。
           </p>
         </div>
-        <div className="grid min-w-[280px] grid-cols-3 gap-2.5 rounded-xl border border-border/50 bg-background/50 p-2 text-center shadow-inner">
+        <div className="grid min-w-0 grid-cols-3 gap-2 lg:min-w-[280px] rounded-xl border border-border/50 bg-background/50 p-2 text-center shadow-inner">
           <DeskStat label="场景" value="4" Icon={Sparkles} />
           <DeskStat label="情报" value="5" Icon={Target} />
           <DeskStat label="记录" value={String(recordCount)} Icon={History} />
@@ -160,9 +160,11 @@ function PromptPanel({ onStart }: { onStart: (value: string) => void }) {
             ))}
           </div>
         </div>
-        <p className="max-w-md text-[10px] leading-relaxed text-muted-foreground/75 font-medium">
-          {t('chat.fullVersionPrefix')} · <code className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-mono border border-border/30">curl -fsSL https://raw.githubusercontent.com/YoungCan-Wang/WyckoffTradingAgent/main/install.sh | bash</code> {t('chat.unlockFull')}
-        </p>
+        {import.meta.env.VITE_MARKET_SOURCE !== 'postgresql' && (
+          <p className="max-w-md text-[10px] leading-relaxed text-muted-foreground/75 font-medium">
+            {t('chat.fullVersionPrefix')} · <code className="rounded bg-muted px-1.5 py-0.5 text-[9px] font-mono border border-border/30">curl -fsSL https://raw.githubusercontent.com/YoungCan-Wang/WyckoffTradingAgent/main/install.sh | bash</code> {t('chat.unlockFull')}
+          </p>
+        )}
       </div>
     </section>
   )

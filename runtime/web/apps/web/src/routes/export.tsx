@@ -54,7 +54,7 @@ export function ExportPage() {
   const state = useExportState(user?.id)
 
   return (
-    <div className="flex h-full flex-col p-6">
+    <div className="flex min-h-full flex-col p-3 sm:p-6">
       <h1 className="mb-5 text-xl font-semibold">{t('export.title')}</h1>
       <ExportControlPanel {...state.control} />
       <ExportError error={state.error} />
@@ -326,7 +326,7 @@ function DatasetPreviewPanel(props: {
   downloadZip: () => void
 }) {
   return (
-    <section className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border">
+    <section className="min-w-0 rounded-lg border border-border">
       <PreviewToolbar {...props} />
       <ColumnPicker {...props} />
       <PreviewTable rows={props.previewRows} />
@@ -507,7 +507,7 @@ function DatasetSelect({ datasets, activeIndex, onChange, label }: { datasets: E
 
 function BatchStatus({ rows, okText, failedText, rowsText }: { rows: BatchResult[]; okText: string; failedText: string; rowsText: string }) {
   return (
-    <div className="mb-4 overflow-hidden rounded-lg border border-border">
+    <div className="mb-4 overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
         <tbody>
           {rows.map((row) => (
@@ -527,7 +527,7 @@ function PreviewTable({ rows }: { rows: ExportRow[] }) {
   if (!rows.length) return <div className="p-6 text-sm text-muted-foreground">No preview</div>
   const headers = Object.keys(rows[0]!)
   return (
-    <div className="h-full overflow-auto">
+    <div className="max-h-[65dvh] overflow-auto">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-muted/80 backdrop-blur">
           <tr>{headers.map((key) => <th key={key} className="whitespace-nowrap px-3 py-2 text-left font-medium">{key}</th>)}</tr>
