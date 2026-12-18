@@ -50,6 +50,30 @@ def isolated_pg():
             subprocess.run([pg_ctl, "-D", data, "-m", "immediate", "-w", "stop"], check=True)
 
 
+def test_personal_schema_owner_only(isolated_pg):
+    from uuid import uuid4
+
+    from scripts.personal_schema import personal_schema
+
+    owner, other = uuid4(), uuid4()
+    with psycopg.connect(isolated_pg, autocommit=True) as conn:
+        conn.execute("CREATE ROLE wstock_personal NOLOGIN")
+        conn.execute("CREATE SCHEMA auth; CREATE SCHEMA personal; GRANT USAGE ON SCHEMA personal TO wstock_personal")
+        conn.execute("CREATE TABLE auth.users (id uuid PRIMARY KEY, created_at timestamptz)")
+        conn.execute("INSERT INTO auth.users (id) VALUES (%s), (%s)", (owner, other))
+        conn.execute(personal_schema(owner))
+        conn.execute(personal_schema(owner))
+        conn.execute("SET ROLE wstock_personal")
+        for subject, expected in ((owner, 1), (other, 0)):
+            conn.execute(
+                "SELECT set_config('request.jwt.claims', json_build_object('sub', %s::uuid)::text, false)", (subject,)
+            )
+            for table in ("user_settings", "planet_members", "portfolios"):
+                assert conn.execute(f"SELECT count(*) FROM personal.{table}").fetchone() == (expected,)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO personal.portfolios VALUES (%s)", (f"USER_LIVE:{other}",))
+
+
 @pytest.fixture
 def pg(monkeypatch, isolated_pg):
     monkeypatch.setenv("WYCKOFF_MARKET_DSN", isolated_pg)

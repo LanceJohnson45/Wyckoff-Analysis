@@ -8,6 +8,14 @@
 
 前端使用 `VITE_MARKET_SOURCE=postgresql`、`VITE_ALLOW_REGISTRATION=false`、自有 `VITE_SUPABASE_URL` 和 `VITE_SUPABASE_ANON_KEY` 构建，默认不加载 Clarity。Agent 对话的日线查询、观察篮及持仓估值从服务器查库，来源标为 `postgresql`。港美股持仓需配置 `PORTFOLIO_HKD_CNY_RATE` 或 `PORTFOLIO_USD_CNY_RATE`，缺汇率或价格时保留原估值。图表、单股和持仓分析、股票对比及导出经 `GET /api/market/daily` 查询前复权日线，需本人有效会话，每次单个标的、最多 730 条，缺数返回 404。导出仅支持前复权。此入口未提供通用供应商代理或盘中行情。
 
+### 单人身份和数据隔离
+
+个人部署使用独立 PostgreSQL 业务库。GoTrue `v2.199.0` 使用独立 `auth` schema 与专用登录角色，`GOTRUE_DISABLE_SIGNUP=true`，只允许邮箱密码登录。管理员在回环接口创建唯一账号。令牌的 `aud` 为 `authenticated`，`role` 为无登录权限的 `wstock_personal`。PostgREST `v14.18` 仅暴露 `personal` schema，禁匿名访问，连接角色设 `NOINHERIT` 并授予切换到该角色的权限。两个服务使用相同签名密钥，密钥不进入浏览器。业务库禁止使用行情库账号。
+
+先建立 `personal` schema 并向 `wstock_personal` 授予 `USAGE`。在 `runtime/` 执行 `python scripts/personal_schema.py <本人 UUID>` 输出可审阅的建表和授权语句，在业务库执行。只有令牌 `sub` 为指定 UUID 的请求才能读写本人设置和持仓。`planet_members` 是本地功能权限兼容视图，`analytics_excluded_users` 关闭本人的活动记录。两者不连接外部会员系统。模型密钥通过设置页写入业务库，须保护数据库和备份。
+
+反向代理须将 `Accept-Profile` 和 `Content-Profile` 固定为 `personal`，否则上游 SDK 默认请求 `public` 会收到 406。浏览器侧仅反代 `/auth/v1/token`、`/auth/v1/user`（只读）、`/auth/v1/logout`、设置和权限视图，以及经过认证的 `/api/`。禁止反代注册、管理、任意目标转发和内部健康检查。API 使用仅回环可访问的 `/auth/v1/user` 和 `/rest/v1/`。更新后验证令牌登录、刷新、退出、缺数和未授权拒绝。单实例限流使用进程内计数，重启清零。
+
 ## wxjer 运行方式
 
 在 `runtime/` 执行 `uv sync --frozen`。服务端注入 `WYCKOFF_MARKET_DSN` 后可执行 `uv run --frozen python scripts/market_funnel_job.py --market us`。仅授予独立账号对 `public.stock_hist_cache` 的 SELECT 权限。不要把连接串写入仓库、前端或日志。上游兼容测试显式设置 `WYCKOFF_MARKET_SOURCE=upstream` 并移除 DSN。个人部署不使用该选项。根目录的采集工作流独立运行，嵌套的上游工作流不会被 GitHub 调度。

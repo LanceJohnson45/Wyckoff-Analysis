@@ -4,7 +4,7 @@
 
 In the `wxjer` fork, start the application from `runtime/`. The Python daily bar, index and HK/US funnel paths read `public.stock_hist_cache` using a server-only `WYCKOFF_MARKET_DSN`. Missing credentials or missing bars do not trigger vendor requests. Immediate vendor access described below applies to upstream mode only.
 
-The private Node API binds to loopback. Build the web client with `VITE_MARKET_SOURCE=postgresql` and `VITE_ALLOW_REGISTRATION=false`. Disable signups at the identity provider and restrict access to the owner before publishing. Charts and exports use owner-authenticated daily bars from `/api/market/daily` with forward adjustment only. See [deployment settings](README.md).
+The private Node API binds to loopback. Build the web client with `VITE_MARKET_SOURCE=postgresql` and `VITE_ALLOW_REGISTRATION=false`. Disable signups at the identity provider and restrict access to the owner before publishing. Charts and exports use owner-authenticated daily bars from `/api/market/daily` with forward adjustment only. On a private instance, GoTrue handles email login and PostgREST only exposes the `personal` schema. Generate the single-owner policies with `python scripts/personal_schema.py <owner-uuid>` and apply them to the separate application database. Set both PostgREST profile headers to `personal` at the proxy. See [deployment settings](README.md).
 
 **Wyckoff Volume-Price Analysis Agent for A-shares / Hong Kong stocks / US stocks — Talk to it like a human, it reads the tape**
 
