@@ -146,6 +146,14 @@ def get_stock_hist(
         raise ValueError(f"unsupported market: {market}")
 
     require_supported_stock(symbol, market_norm)
+    if market_norm == "us":
+        from integrations.massive_repository import load_history
+        if adjust not in {"qfq", ""}:
+            raise ValueError("美股专表仅提供 Massive 拆股复权，暂不提供后复权或原始价格")
+        frame = load_history(symbol, start_d, end_d)
+        result = denormalize_hist_df(frame)
+        result.attrs["source"] = "massive_split_adjusted"
+        return result
     if market_norm == "cn":
         cache_symbol = symbol
     elif market_norm == "us":

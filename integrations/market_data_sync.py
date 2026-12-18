@@ -78,6 +78,9 @@ class PostgresDeltaSource:
 
     def batches(self, market: str, symbols: tuple[str, ...], since: datetime | None) -> Iterator[list[DailyBar | SyncIssue]]:
         """查询更新行，包括历史日期的修订；不使用不稳定的OFFSET分页。"""
+        if market == "us":
+            yield from self.massive_batches(symbols, since)
+            return
         benchmark_key = f"INDEX:{market.upper()}:{BENCHMARK_SYMBOLS[market]}"
         stock_filter = CLOUD_BARS.c.symbol.op("~")(r"^[0-9]{6}$") if market == "cn" else CLOUD_BARS.c.symbol.like("US:%")
         if symbols:
@@ -105,6 +108,29 @@ class PostgresDeltaSource:
                     batch.append(bar)
                 except (ValueError, TypeError) as exc:
                     batch.append(SyncIssue(market, kind, symbol, row["date"], row["updated_at"], "云端OHLCV缺失或无效，待修复后重同步"))
+            yield batch
+
+    def massive_batches(self, symbols: tuple[str, ...], since: datetime | None) -> Iterator[list[DailyBar | SyncIssue]]:
+        """美股直接流式读取新表，SPY 同时供股票查询和基准分析。"""
+        from integrations.massive_repository import canonical_symbol
+        from integrations.massive_store import BARS
+        conditions = [BARS.c.update_time <= self.snapshot_time]
+        if symbols:
+            conditions.append(BARS.c.symbol.in_({canonical_symbol(s) for s in symbols} | {"SPY"}))
+        if since is not None:
+            conditions.append(BARS.c.update_time >= since)
+        query = select(BARS).where(*conditions).order_by(BARS.c.update_time, BARS.c.symbol, BARS.c.date)
+        result = self.connection.execution_options(stream_results=True, yield_per=SYNC_BATCH_SIZE).execute(query)
+        for rows in result.mappings().partitions(SYNC_BATCH_SIZE):
+            batch = []
+            for row in rows:
+                for kind in (("stock", "benchmark") if row["symbol"] == "SPY" else ("stock",)):
+                    bar = DailyBar(market="us", kind=kind, symbol=row["symbol"], day=row["date"],
+                                   **{name: float(row[name]) for name in ("open", "high", "low", "close", "volume")},
+                                   updated_at=row["update_time"], vwap=row["vwap"], trade_count=row["trade_count"],
+                                   source="massive_split_adjusted")
+                    bar.validate()
+                    batch.append(bar)
             yield batch
 
 
@@ -142,6 +168,8 @@ def sync_from_source(source: DeltaSource, market: str, *, symbols: tuple[str, ..
     scope = sync_scope(market, symbols)
     with local_engine(path or local_market_path(), writable=True) as engine:
         writer = LocalMarketWriter(engine, source.source_id)
+        if market == "us" and isinstance(source, PostgresDeltaSource):
+            writer.prepare_massive_us()
         checkpoint = None if full else writer.checkpoint(scope)
         if checkpoint is not None and checkpoint > source.snapshot_time:
             raise ValueError("云端时钟早于已同步水位，请检查时钟或显式全量重同步")

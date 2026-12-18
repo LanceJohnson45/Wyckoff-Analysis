@@ -38,7 +38,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
 
       - name: Install dependencies
@@ -47,9 +47,9 @@ jobs:
           pip install -r requirements.txt
           pip install -e .
 
-      - name: Sync constituents and bootstrap new names
+      - name: Sync constituent metadata
         run: |
-          python -u scripts/us_sp500_maintenance.py sync --bootstrap-new --bootstrap-trading-days ${US_SP500_SYNC_BOOTSTRAP_DAYS} --batch-size ${US_SP500_BATCH_SIZE} --sleep-seconds ${US_SP500_SLEEP_SECONDS} \
+          python -u scripts/us_sp500_maintenance.py sync --batch-size ${US_SP500_BATCH_SIZE} --sleep-seconds ${US_SP500_SLEEP_SECONDS} \
             2>&1 | tee us_sp500_sync.log
 
       - name: Upload sync log

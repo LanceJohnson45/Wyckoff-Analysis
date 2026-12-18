@@ -77,10 +77,10 @@ def test_failed_cache_write_does_not_advance_cache_meta(monkeypatch: pytest.Monk
 
     with pytest.raises(RuntimeError, match="cache_upsert failed"):
         repo.get_stock_hist(
-            "ZS",
+            "000002",
             date(2026, 8, 3),
             date(2026, 8, 3),
-            market="us",
+            market="cn",
             context="background",
         )
 

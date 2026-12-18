@@ -274,6 +274,15 @@ def _get_stock_cache_client(context: str = "auto") -> Client | None:
 def get_cache_meta(
     symbol: str, adjust: str, *, context: str = "auto"
 ) -> Optional[CacheMeta]:
+    from integrations.massive_repository import is_us_key
+    if postgres_enabled() and is_us_key(symbol):
+        from sqlalchemy import func, select
+        from integrations.massive_store import BARS
+        from integrations.massive_repository import canonical_symbol, read_connection
+        with read_connection() as conn:
+            row = conn.execute(select(func.min(BARS.c.date), func.max(BARS.c.date), func.max(BARS.c.update_time))
+                               .where(BARS.c.symbol == canonical_symbol(symbol))).one()
+        return CacheMeta(symbol, adjust, "massive_split_adjusted", *row) if row[0] else None
     if postgres_enabled():
         try:
             with connect_postgres() as conn, conn.cursor() as cur:
@@ -358,6 +367,10 @@ def load_cached_history(
     *,
     context: str = "auto",
 ) -> Optional[pd.DataFrame]:
+    from integrations.massive_repository import is_us_key
+    if postgres_enabled() and is_us_key(symbol):
+        from integrations.massive_repository import load_history
+        return load_history(symbol, start_date, end_date)
     if postgres_enabled():
         try:
             with connect_postgres() as conn, conn.cursor() as cur:
@@ -411,6 +424,14 @@ def load_cached_dates(
     *,
     context: str = "auto",
 ) -> list[date]:
+    from integrations.massive_repository import is_us_key
+    if postgres_enabled() and is_us_key(symbol):
+        from sqlalchemy import select
+        from integrations.massive_store import BARS
+        from integrations.massive_repository import canonical_symbol, read_connection
+        with read_connection() as conn:
+            return list(conn.scalars(select(BARS.c.date).where(BARS.c.symbol == canonical_symbol(symbol),
+                        BARS.c.date.between(start_date, end_date)).order_by(BARS.c.date)))
     if postgres_enabled():
         try:
             with connect_postgres() as conn, conn.cursor() as cur:
@@ -471,6 +492,8 @@ def upsert_cache_data(
     *,
     context: str = "auto",
 ) -> bool:
+    if symbol.startswith(("US:", "INDEX:US:", "HK:", "INDEX:HK:")):
+        raise ValueError("旧行情表只维护A股；美股请使用 massive_us_daily，港股维护已停用")
     if df is None or df.empty:
         return False
 

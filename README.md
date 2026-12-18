@@ -55,13 +55,13 @@ Web + CLI 双通道，Gemini / Claude / OpenAI 三选一，GitHub Actions 定时
 
 美股日更和历史补数共用[行情数据盘监控](docs/market_data_maintenance.md#行情数据盘监控)。数据盘可用空间低于 8 GiB 时飞书预警，低于 5 GiB 或采样失效时停止新增回填批次。
 
-个股日线自动降级：
+A 股个股补数支持数据源降级，日更优先使用 TickFlow 批量接口：
 
 ```
 tickflow → akshare → baostock → efinance
 ```
 
-任一源不可用时自动切换，无需干预。
+单个源不可用时尝试备用源；全部失败时保留缺口并报告，不据此判断退市。
 
 > **推荐接入 TickFlow（高频/分时/实时能力更强）**
 > 注册链接：[TickFlow注册链接](https://tickflow.org/auth/register?ref=5N4NKTCPL4)
@@ -225,34 +225,17 @@ Agent 的武器库 — 12 个量价工具 + 4 个通用能力：
 
 > **提示**：以上配置只在你需要对应功能时才需填写。最基础运行仅需 `GEMINI_API_KEY` + `TUSHARE_TOKEN`。IM 通知渠道（飞书/企微/钉钉）均为可选，未配置时筛选和研报仍正常执行，仅跳过消息推送。
 
-### 美股 S&P500 定时链路
+### 美股全市场日更
 
-仓库现在内置了一条独立的 US 数据维护链路，不再要求你手工维护 `US_FUNNEL_SYMBOLS` 这种逗号分隔 secret。
+美股数据维护使用 Massive，覆盖交易所上市股票和 ETF，不含 OTC。首次回补最近 501 个交易日，此后每天补齐漏跑日期、刷新最近三个交易日，并根据拆股事件更新受影响股票历史。
 
-相关工作流：
+- `.github/workflows/wyckoff_funnel_us.yml` 运行 `scripts/massive_us_daily.py --daily`，只维护日线，不执行筛选或交易策略。
+- 数据保存在 `public.us_daily_bars`，包含 OHLCV、VWAP、成交笔数和原始时间戳，统一使用 `adjusted=true` 拆股复权。
+- `MASSIVE_API_KEY` 配置在本机 `.env` 和 GitHub Secret。通过 PostgreSQL 共享限频槽，每次请求至少间隔 13 秒。
+- 工作台和本地同步读取美股专表，SPY 从同表读取。旧 `stock_hist_cache` 在迁移验收后只保留 A 股和 A 股基准。
+- S&P500 成分股任务仅同步元数据。旧 Yahoo 历史回填任务已由 Massive 全市场入口替代，不再写入旧行情表。
 
-- `.github/workflows/us_sp500_bootstrap.yml`：初始化任务，一次性回填当前 S&P500 成分股近 360 个交易日核心日线到 `stock_hist_cache`
-- `.github/workflows/us_sp500_constituent_sync.yml`：每月同步一次 S&P500 成分股，并为新增成分股补历史数据
-- `.github/workflows/us_daily_bar_refresh.yml`：每日为当前成分股补短窗口日线，用于补齐最新完整日 bar
-- `.github/workflows/wyckoff_funnel_us.yml`：先同步 snapshot、再预热缓存、最后跑 US funnel
-
-当前 US 版 funnel 的口径是：
-
-- 股票池：S&P500 成分股
-- 基准：`SPY`（主基准）+ `IWM`（小盘对照）
-- 需要的数据：完整日 bar（OHLCV），并派生 `amount / pct_chg / amplitude`
-- 不使用：A 股版行业层 / 市值层
-
-当前推荐的调优参数都放在 workflow `env` 里，而不是写死在代码里：
-
-- `US_SP500_BATCH_SIZE`
-- `US_SP500_SLEEP_SECONDS`
-- `US_SP500_BOOTSTRAP_DAYS`
-- `US_SP500_SYNC_BOOTSTRAP_DAYS`
-- `US_REFRESH_TRADING_DAYS`
-- `FUNNEL_PREWARM_DAYS`
-
-如果你发现 `yfinance` 在 500 只规模下偶发限流或空返回，优先调小 `US_SP500_BATCH_SIZE`，其次适当增大 `US_SP500_SLEEP_SECONDS`。
+拆股复权不包含现金分红调整，与原 Yahoo 历史可能存在差异。[迁移、回补与验证说明](docs/massive_us_migration.md)。
 
 ### Web 端后台任务所需 Streamlit Secrets
 

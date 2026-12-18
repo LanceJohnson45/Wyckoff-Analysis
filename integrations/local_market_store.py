@@ -13,7 +13,7 @@ from typing import Iterator, Literal
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from sqlalchemy import Column, Date, Float, MetaData, String, Table, URL, create_engine, delete, distinct, func, select, tuple_
+from sqlalchemy import BigInteger, Column, Date, Float, MetaData, String, Table, URL, create_engine, delete, distinct, func, inspect, select, text, tuple_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,6 +26,7 @@ LOCAL_BARS = Table(
     Column("symbol", String, primary_key=True), Column("adjust", String, primary_key=True),
     Column("date", Date, primary_key=True),
     *(Column(name, Float, nullable=False) for name in ("open", "high", "low", "close", "volume")),
+    Column("vwap", Float), Column("trade_count", BigInteger), Column("source", String),
     Column("cloud_updated_at", String, nullable=False), Column("imported_at", String, nullable=False),
 )
 SYNC_STATE = Table(
@@ -57,6 +58,9 @@ class DailyBar:
     close: float
     volume: float
     updated_at: datetime
+    vwap: float | None = None
+    trade_count: int | None = None
+    source: str = "legacy"
 
     def validate(self) -> None:
         """拒绝不合理行情，保留指数和停牌历史可能出现的零量。"""
@@ -105,6 +109,16 @@ def local_engine(path: Path, *, writable: bool = False) -> Iterator[Engine]:
     try:
         if writable:
             LOCAL_METADATA.create_all(engine)
+            existing = {col["name"] for col in inspect(engine).get_columns("daily_bars")}
+            migrations = {
+                "vwap": "ALTER TABLE daily_bars ADD COLUMN vwap FLOAT",
+                "trade_count": "ALTER TABLE daily_bars ADD COLUMN trade_count BIGINT",
+                "source": "ALTER TABLE daily_bars ADD COLUMN source VARCHAR",
+            }
+            with engine.begin() as conn:
+                for name, ddl in migrations.items():
+                    if name not in existing:
+                        conn.execute(text(ddl))
         yield engine
     except (SQLAlchemyError, sqlite3.Error) as exc:
         raise RuntimeError("本地行情库操作失败，请检查文件格式、写入权限、磁盘空间或占用情况") from exc
@@ -129,6 +143,18 @@ class LocalMarketWriter:
             raw = connection.scalar(select(SYNC_STATE.c.checkpoint).where(SYNC_STATE.c.scope == scope))
         return datetime.fromisoformat(raw) if raw else None
 
+    def prepare_massive_us(self) -> None:
+        """切换复权来源时清理本地旧美股，防止两套口径拼接。"""
+        with self.engine.begin() as conn:
+            current = conn.scalar(select(LOCAL_CONFIG.c.value).where(LOCAL_CONFIG.c.key == "us_bar_source"))
+            if current == "massive_split_adjusted":
+                return
+            conn.execute(delete(LOCAL_BARS).where(LOCAL_BARS.c.market == "us"))
+            conn.execute(delete(SYNC_ISSUES).where(SYNC_ISSUES.c.market == "us"))
+            conn.execute(delete(SYNC_STATE).where(SYNC_STATE.c.market == "us"))
+            conn.execute(insert(LOCAL_CONFIG).values(key="us_bar_source", value="massive_split_adjusted")
+                .on_conflict_do_update(index_elements=["key"], set_={"value": "massive_split_adjusted"}))
+
     def write(self, bars: list[DailyBar | SyncIssue]) -> int:
         """每批原子更新；旧快照不能覆盖更晚的云端修订。"""
         imported_at = datetime.now(LOCAL_TZ).isoformat()
@@ -143,6 +169,7 @@ class LocalMarketWriter:
             payload.append({
                 "market": bar.market, "kind": bar.kind, "symbol": bar.symbol, "adjust": "qfq", "date": bar.day,
                 "open": bar.open, "high": bar.high, "low": bar.low, "close": bar.close, "volume": bar.volume,
+                "vwap": bar.vwap, "trade_count": bar.trade_count, "source": bar.source,
                 "cloud_updated_at": bar.updated_at.astimezone(LOCAL_TZ).isoformat(), "imported_at": imported_at,
             })
         if not payload and not issues:
@@ -150,7 +177,7 @@ class LocalMarketWriter:
         statement = insert(LOCAL_BARS)
         upsert = statement.on_conflict_do_update(
             index_elements=["market", "kind", "symbol", "adjust", "date"],
-            set_={name: statement.excluded[name] for name in ("open", "high", "low", "close", "volume", "cloud_updated_at", "imported_at")},
+            set_={name: statement.excluded[name] for name in ("open", "high", "low", "close", "volume", "vwap", "trade_count", "source", "cloud_updated_at", "imported_at")},
             where=statement.excluded.cloud_updated_at >= LOCAL_BARS.c.cloud_updated_at,
         )
         with self.engine.begin() as connection:
@@ -198,6 +225,9 @@ class LocalMarketWriter:
 def read_local_daily(symbol: str, market: str, as_of: date, *, benchmark: bool = False, path: Path | None = None) -> pd.DataFrame:
     """读取截止日内全部本地历史，不隐式同步、不在线补拉。"""
     path = path or local_market_path()
+    if market == "us":
+        from integrations.massive_repository import canonical_symbol
+        symbol = canonical_symbol(symbol)
     try:
         with local_engine(path) as engine, engine.connect() as connection:
             issues = connection.scalar(select(func.count()).select_from(SYNC_ISSUES).where(
@@ -216,9 +246,9 @@ def read_local_daily(symbol: str, market: str, as_of: date, *, benchmark: bool =
         raise ValueError(f"本地没有 {symbol} 截至 {as_of} 的日线，请先同步；网页不会自动在线补拉")
     frame = pd.DataFrame(rows)
     frame["date"] = pd.to_datetime(frame["date"])
-    frame.attrs["source"] = "本地SQLite（云端日线同步）"
+    frame.attrs["source"] = "Massive 拆股复权（本地同步）" if market == "us" else "本地SQLite（云端日线同步）"
     frame.attrs["last_synced_at"] = frame["imported_at"].max()
-    return frame[["date", "open", "high", "low", "close", "volume"]].copy()
+    return frame[["date", "open", "high", "low", "close", "volume", "vwap", "trade_count", "source"]].copy()
 
 
 def local_market_summary(market: str, *, path: Path | None = None) -> dict[str, str | int]:

@@ -29,6 +29,12 @@ def refresh_benchmark(market: str, *, calendar_days: int = 550, end_date: date |
         raise ValueError("市场必须为 cn/us，历史窗口至少200个自然日")
     symbol = BENCHMARK_SYMBOLS[market]
     end = end_date or resolve_end_calendar_day_for_market(market)
+    if market == "us":
+        from integrations.massive_repository import load_history
+        frame = load_history("SPY", end - timedelta(days=calendar_days), end)
+        if frame.empty or (end_date and frame["date"].max() != str(end_date)):
+            raise ValueError("Massive 专表缺少 SPY 基准，请先完成美股日更")
+        return len(frame)
     required_end = _resolve_trading_window(end, 1).end_trade_date if market == "cn" else end_date
     frame = normalize_hist_df(fetch_index_hist(symbol, end - timedelta(days=calendar_days), end, market=market, min_rows=100, required_end=required_end))
     report = check_kline_quality(frame)

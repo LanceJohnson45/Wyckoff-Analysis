@@ -448,7 +448,6 @@ class TestFunnelPrewarm:
         root = Path(__file__).resolve().parent.parent
         for workflow_name in (
             "wyckoff_funnel.yml",
-            "wyckoff_funnel_us.yml",
             "wyckoff_funnel_hk.yml",
         ):
             workflow = (root / ".github" / "workflows" / workflow_name).read_text()
@@ -460,10 +459,23 @@ class TestFunnelPrewarm:
         from pathlib import Path
 
         root = Path(__file__).resolve().parent.parent
-        for workflow_name in ("wyckoff_funnel_us.yml", "us_data_source_smoke.yml"):
+        for workflow_name in ("us_data_source_smoke.yml",):
             workflow = (root / ".github" / "workflows" / workflow_name).read_text()
             assert "TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}" in workflow
             assert "TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}" in workflow
+
+    def test_us_daily_workflow_uses_massive_full_market(self):
+        from pathlib import Path
+        import yaml
+
+        root = Path(__file__).resolve().parent.parent
+        workflow = yaml.safe_load((root / ".github/workflows/wyckoff_funnel_us.yml").read_text())
+        job = workflow["jobs"]["run"]
+        assert job["env"]["MASSIVE_API_KEY"] == "${{ secrets.MASSIVE_API_KEY }}"
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        assert "massive_us_daily.py --daily" in commands
+        assert "funnel_prewarm.py" not in commands
+        assert "us_sp500_maintenance.py" not in commands
 
 
 # ── core/strategy bridge ──

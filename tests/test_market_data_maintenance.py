@@ -16,6 +16,7 @@ from scripts import funnel_prewarm as prewarm
 @pytest.fixture
 def maintenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inline_prewarm) -> dict:
     """【正常值】隔离行情I/O，真实执行缺口处理、主入口和文件写出。"""
+    monkeypatch.setenv("PG_ENABLED", "0")
     dates = list(pd.bdate_range("2026-03-02", "2026-10-15").date)
     cache: dict[str, list[date]] = {}
     requests = []
