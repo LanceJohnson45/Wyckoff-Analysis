@@ -6,6 +6,8 @@ import { supabase } from '@/lib/supabase'
 import { IntradayChart, type IntradayData } from '@/components/intraday-chart'
 import { DepthInsightPanel } from '@/components/depth-insight-panel'
 
+interface NewHighPoint { date: string; total: number; added: number }
+
 async function kplGet<T>(path: `/api/kpl/${string}`): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession()
   const resp = await fetch(apiUrl(path), {
@@ -71,6 +73,24 @@ export function MarketBoardPage() {
     staleTime: 60_000,
     enabled: false,
   })
+  const queryClient = useQueryClient()
+  const newHighKey = ['kpl-new-high', 60] as const
+  const newHigh = useQuery({
+    queryKey: newHighKey,
+    queryFn: () => kplGet<{ items: NewHighPoint[]; fetchedAt: string; cached?: boolean }>('/api/kpl/new-high?days=60'),
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
+  })
+  const [nhLoading, setNhLoading] = useState(false)
+  const refreshNewHigh = async () => {
+    setNhLoading(true)
+    try {
+      const fresh = await kplGet<{ items: NewHighPoint[]; fetchedAt: string; cached?: boolean }>('/api/kpl/new-high?days=60&refresh=1')
+      queryClient.setQueryData(newHighKey, { ...fresh, cached: false })
+    } finally {
+      setNhLoading(false)
+    }
+  }
 
   useEffect(() => {
     if (!autoRefresh) return
@@ -148,6 +168,8 @@ export function MarketBoardPage() {
       </section>
 
       <DepthInsightPanel day={effDay} />
+
+      <NewHighTrendCard items={newHigh.data?.items} cached={newHigh.data?.cached} loading={newHigh.isFetching || nhLoading} onRefresh={() => void refreshNewHigh()} />
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -254,6 +276,69 @@ export function MarketBoardPage() {
         ) : <p className="text-xs text-muted-foreground">为避免高频请求，点击右上角「刷新」按需加载。</p>}
       </section>
     </div>
+  )
+}
+
+function NewHighTrendCard({
+  items,
+  cached,
+  loading,
+  onRefresh,
+}: {
+  items?: NewHighPoint[]
+  cached?: boolean
+  loading: boolean
+  onRefresh: () => void
+}) {
+  const list = items ?? []
+  const latest = list[list.length - 1]
+  const first = list[0]
+  const maxTotal = Math.max(...list.map((d) => d.total), 1)
+  const maxAdded = Math.max(...list.map((d) => d.added), 1)
+  const w = 640
+  const h = 150
+  const toX = (i: number) => (i / Math.max(list.length - 1, 1)) * w
+  const toY = (v: number) => h - 18 - (v / maxTotal) * (h - 28)
+  const line = list.map((d, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(d.total).toFixed(1)}`).join(' ')
+  return (
+    <section className="rounded-xl border border-border bg-card/40 p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold">全市场百日新高趋势</h2>
+          {items && <span className="text-[10px] text-muted-foreground">({cached ? '缓存' : '最新'})</span>}
+        </div>
+        <RefreshBtn loading={loading} onClick={onRefresh} />
+      </div>
+      {latest && first && list.length >= 2 ? (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+            <div className="flex items-center gap-3">
+              <span>最新总数 <strong className="text-red-600">{latest.total}</strong></span>
+              <span>当日新增 <strong className="text-amber-600">{latest.added}</strong></span>
+            </div>
+            <span className="text-[10px] text-muted-foreground">红线=百日新高总数 · 橙柱=当日新增（近 {list.length} 交易日）</span>
+          </div>
+          <svg viewBox={`0 0 ${w} ${h}`} className="h-40 w-full rounded-lg bg-muted/30">
+            {list.map((d, i) => {
+              const bw = Math.max(w / list.length - 1.5, 2)
+              const bh = (d.added / maxAdded) * (h * 0.42)
+              return (
+                <rect key={d.date} x={toX(i) - bw / 2} y={h - 14 - bh} width={bw} height={Math.max(bh, 1)} fill="#f59e0b" fillOpacity="0.45">
+                  <title>{`${d.date} 总数:${d.total} 新增:${d.added}`}</title>
+                </rect>
+              )
+            })}
+            <path d={line} fill="none" stroke="#dc2626" strokeWidth="1.8" />
+          </svg>
+          <div className="flex justify-between text-[10px] tabular-nums text-muted-foreground">
+            <span>{first.date}</span>
+            <span>{latest.date}</span>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">{loading ? '加载中...' : '暂无百日新高数据'}</p>
+      )}
+    </section>
   )
 }
 
