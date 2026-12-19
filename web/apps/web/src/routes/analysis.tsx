@@ -10,6 +10,7 @@ import { KlineChart } from '@/components/kline-chart'
 import { NewsEventCards } from '@/components/news-event-cards'
 import { useNewsChartEvents } from '@/lib/news-chart-events'
 import { EventRiskBanner } from '@/components/event-risk-banner'
+import { StockIntradayButton } from '@/components/stock-intraday-button'
 import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchController } from '@/components/stock-search-box'
 import { usePreferences } from '@/lib/preferences'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
@@ -72,6 +73,7 @@ export function AnalysisPage() {
           onClearError={() => runner.setError('')}
         />
         <EventRiskBanner symbol={runner.result?.symbol || runner.earlyKline?.symbol || search.symbol} />
+        <StockIntradayButton symbol={runner.result?.symbol || runner.earlyKline?.symbol || search.symbol} />
         {runner.error && <div className="mt-3 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">{runner.error}</div>}
       </div>
       <AnalysisContent

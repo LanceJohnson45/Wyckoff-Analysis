@@ -1,0 +1,273 @@
+/**
+ * 开盘啦（Longhuvip）A 股盘中行情与分时服务。
+ *
+ * 频控设计：
+ * 1. 所有上游 HTTP 请求强制走单一 Promise 串行队列（serialQueue），任意两次请求间隔 ≥ 900ms；
+ * 2. 每个接口独立内存缓存（15s~60s TTL），多用户/重复刷新直接命中缓存，绝不突发打挂上游。
+ */
+
+import { randomUUID } from 'node:crypto'
+
+const HIST_URL = 'https://apphis.longhuvip.com/w1/api/index.php'
+const LIVE_URL = 'https://apphwhq.longhuvip.com/w1/api/index.php'
+const LHB_URL = 'https://applhb.longhuvip.com/w1/api/index.php'
+const MIN_INTERVAL_MS = 900
+
+let queueTail: Promise<void> = Promise.resolve()
+let lastCallAt = 0
+const cache = new Map<string, { expires: number; value: unknown }>()
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function serialPost(url: string, payload: Record<string, string>, host: string): Promise<Record<string, unknown>> {
+  let result!: Record<string, unknown>
+  let err: unknown
+  const run = async () => {
+    const gap = MIN_INTERVAL_MS - (Date.now() - lastCallAt)
+    if (gap > 0) await waitMs(gap)
+    lastCallAt = Date.now()
+    const body = new URLSearchParams({
+      PhoneOSNew: '1',
+      DeviceID: randomUUID(),
+      VerSion: '5.21.0.2',
+      apiv: 'w42',
+      ...payload,
+    }).toString()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    try {
+      const resp = await fetch(`${url}?apiv=w42&PhoneOSNew=1&VerSion=5.21.0.2`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 9; SHARK PRS-A0 Build/PQ3A.190605.01141736)',
+          Host: host,
+        },
+        body,
+        signal: controller.signal,
+      })
+      if (!resp.ok) throw new Error(`kpl HTTP ${resp.status}`)
+      result = (await resp.json()) as Record<string, unknown>
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const job = queueTail.then(run, run)
+  queueTail = job.catch(() => {})
+  try {
+    await job
+  } catch (e) {
+    err = e
+  }
+  if (err) throw err
+  return result
+}
+
+async function cachedCall<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key)
+  if (hit && hit.expires > Date.now()) return hit.value as T
+  const value = await loader()
+  cache.set(key, { expires: Date.now() + ttlMs, value })
+  return value
+}
+
+export function isCnTradingHours(now = new Date()): boolean {
+  const bj = new Date(now.getTime() + 8 * 3600 * 1000)
+  const dow = bj.getUTCDay()
+  if (dow === 0 || dow === 6) return false
+  const mins = bj.getUTCHours() * 60 + bj.getUTCMinutes()
+  return (mins >= 9 * 60 + 25 && mins <= 11 * 60 + 35) || (mins >= 13 * 60 && mins <= 15 * 60 + 5)
+}
+
+export interface KplMood {
+  up: number
+  down: number
+  limitUp: number
+  limitDown: number
+  actualLimitUp: number
+  actualLimitDown: number
+  ratio: number
+  volumeWan: number
+  prevVolumeWan: number
+  tradingOpen: boolean
+  fetchedAt: string
+}
+
+export async function fetchKplMood(): Promise<KplMood> {
+  return cachedCall('mood', 15_000, async () => {
+    const moodRaw = await serialPost(LIVE_URL, { c: 'MarketMood', a: 'MoodNumCount' }, 'apphwhq.longhuvip.com')
+    const list = (moodRaw.list && typeof moodRaw.list === 'object' ? moodRaw.list : {}) as Record<string, unknown>
+    return {
+      up: Number(list.SZJS ?? 0),
+      down: Number(list.XDJS ?? 0),
+      limitUp: Number(list.ZTJS ?? 0),
+      limitDown: Number(list.DTJS ?? 0),
+      actualLimitUp: Number(list.ZTJS ?? 0),
+      actualLimitDown: Number(list.DTJS ?? 0),
+      ratio: Number(list.bl ?? 0),
+      volumeWan: Number(list.qscln ?? 0),
+      prevVolumeWan: Number(list.q_zrcs ?? 0),
+      tradingOpen: isCnTradingHours(),
+      fetchedAt: new Date().toISOString(),
+    }
+  })
+}
+
+export interface KplWithdrawalItem {
+  code: string
+  name: string
+  price: number
+  changePct: number
+  pullbackPct: number
+}
+
+export async function fetchKplWithdrawals(): Promise<{ date: string; items: KplWithdrawalItem[] }> {
+  return cachedCall('withdrawals', 20_000, async () => {
+    const raw = await serialPost(
+      LIVE_URL,
+      { c: 'HomeDingPan', a: 'SharpWithdrawalList', Order: '0', st: '20', Index: '0', Type: '5' },
+      'apphwhq.longhuvip.com',
+    )
+    const rows = Array.isArray(raw.info) ? raw.info : Array.isArray(raw.list) ? raw.list : []
+    const items: KplWithdrawalItem[] = rows
+      .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 7)
+      .map((r) => ({
+        code: String(r[0] ?? ''),
+        name: String(r[1] ?? ''),
+        price: Number(r[4] ?? 0),
+        changePct: Number(r[5] ?? 0),
+        pullbackPct: Number(r[6] ?? 0),
+      }))
+    return { date: String(raw.date ?? ''), items }
+  })
+}
+
+export interface KplSectorItem {
+  code: string
+  name: string
+  limitUpCount: number
+  stocks: Array<{ code: string; name: string; boards: string; reason: string; sealAmount: number }>
+}
+
+export async function fetchKplSectors(day?: string): Promise<{ date: string; sectors: KplSectorItem[] }> {
+  const key = `sectors:${day || 'latest'}`
+  return cachedCall(key, 30_000, async () => {
+    const payload: Record<string, string> = { c: 'DailyLimitResumption', a: 'GetPlateInfo_w38', st: '30', Index: '0' }
+    if (day) payload.Day = day
+    const raw = await serialPost(LIVE_URL, payload, 'apphwhq.longhuvip.com')
+    const list = Array.isArray(raw.list) ? raw.list : []
+    const sectors: KplSectorItem[] = list
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+      .map((s) => {
+        const sList = Array.isArray(s.StockList) ? s.StockList : []
+        return {
+          code: String(s.ZSCode ?? s.PlateID ?? s.code ?? ''),
+          name: String(s.ZSName ?? s.PlateName ?? s.name ?? ''),
+          limitUpCount: Number(s.num ?? 0),
+          stocks: sList
+            .filter((x): x is unknown[] => Array.isArray(x) && x.length >= 17)
+            .slice(0, 6)
+            .map((x) => ({
+              code: String(x[0] ?? ''),
+              name: String(x[1] ?? ''),
+              boards: String(x[9] ?? ''),
+              sealAmount: Number(x[12] ?? 0),
+              reason: String(x[16] ?? ''),
+            })),
+        }
+      })
+      .filter((s) => s.code && s.name)
+    return { date: String(raw.date ?? day ?? ''), sectors: sectors.slice(0, 15) }
+  })
+}
+
+export interface KplIntradayPoint {
+  time: string
+  price: number
+  avgPrice: number
+  volume: number
+}
+
+export interface KplIntradaySeries {
+  code: string
+  date: string
+  preclose: number
+  points: KplIntradayPoint[]
+  tradingOpen: boolean
+}
+
+function parseTrendPoints(raw: Record<string, unknown>, isStock: boolean): KplIntradayPoint[] {
+  const trend = Array.isArray(raw.trend) ? raw.trend : []
+  return trend
+    .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 2)
+    .map((r) => {
+      const price = Number(r[1] ?? 0)
+      const avgRaw = isStock ? Number(r[2] ?? price) : price
+      const volRaw = isStock ? Number(r[3] ?? 0) : Number(r[2] ?? 0)
+      return {
+        time: String(r[0] ?? ''),
+        price: Number.isFinite(price) ? price : 0,
+        avgPrice: Number.isFinite(avgRaw) && avgRaw > 0 ? avgRaw : price,
+        volume: Number.isFinite(volRaw) ? volRaw : 0,
+      }
+    })
+    .filter((p) => p.time && p.price > 0)
+}
+
+export async function fetchKplSectorIntraday(sectorCode: string, day?: string): Promise<KplIntradaySeries> {
+  const ttl = isCnTradingHours() ? 15_000 : 10 * 60_000
+  return cachedCall(`sec-intra:${sectorCode}:${day || 'latest'}`, ttl, async () => {
+    const useHist = Boolean(day)
+    const raw = await serialPost(
+      useHist ? HIST_URL : LIVE_URL,
+      { c: 'ZhiShuL2Data', a: 'GetTrendIncremental', StockID: sectorCode, ...(day ? { Day: day } : {}) },
+      useHist ? 'apphis.longhuvip.com' : 'apphwhq.longhuvip.com',
+    )
+    const points = parseTrendPoints(raw, false)
+    const preclose = Number(raw.preclose_px ?? points[0]?.price ?? 0)
+    return { code: sectorCode, date: String(raw.day ?? day ?? ''), preclose, points, tradingOpen: isCnTradingHours() }
+  })
+}
+
+export async function fetchKplStockIntraday(stockCode: string, day?: string): Promise<KplIntradaySeries> {
+  const code = stockCode.replace(/\.(SH|SZ|BJ)$/i, '').trim()
+  const ttl = isCnTradingHours() ? 15_000 : 10 * 60_000
+  return cachedCall(`stk-intra:${code}:${day || 'latest'}`, ttl, async () => {
+    const useHist = Boolean(day)
+    const payload: Record<string, string> = useHist
+      ? { c: 'StockL2History', a: 'GetStockTrend', StockID: code, Day: day!.replace(/-/g, '') }
+      : { c: 'StockL2Data', a: 'GetZstrend', StockID: code }
+    const raw = await serialPost(
+      useHist ? HIST_URL : LIVE_URL,
+      payload,
+      useHist ? 'apphis.longhuvip.com' : 'apphwhq.longhuvip.com',
+    )
+    const points = parseTrendPoints(raw, true)
+    const preclose = Number(raw.preclose_px ?? points[0]?.price ?? 0)
+    return { code, date: String(raw.day ?? day ?? ''), preclose, points, tradingOpen: isCnTradingHours() }
+  })
+}
+
+export async function fetchKplLonghubang(day?: string): Promise<{ date: string; items: Array<{ code: string; name: string; changePct: string; reason: string; buyAmount: number }> }> {
+  return cachedCall(`lhb:${day || 'latest'}`, 60_000, async () => {
+    const payload: Record<string, string> = { c: 'LongHuBang', a: 'GetStockList', st: '20', Index: '0', Type: '2' }
+    if (day) payload.Day = day
+    const raw = await serialPost(LHB_URL, payload, 'applhb.longhuvip.com')
+    const list = Array.isArray(raw.list) ? raw.list : []
+    return {
+      date: String(raw.date ?? day ?? ''),
+      items: list
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .slice(0, 15)
+        .map((x) => ({
+          code: String(x.ID ?? ''),
+          name: String(x.Name ?? ''),
+          changePct: String(x.IncreaseAmount ?? ''),
+          reason: String(x.D3 ?? ''),
+          buyAmount: Number(x.BuyIn ?? 0),
+        })),
+    }
+  })
+}
