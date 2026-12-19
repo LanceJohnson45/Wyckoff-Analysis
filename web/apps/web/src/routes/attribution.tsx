@@ -227,8 +227,81 @@ export function AttributionPage() {
           </button>
         </div>
       </div>
+      <ActiveParametersCard market={market} />
       {report.error ? <ErrorBox message={report.error.message} /> : report.data ? <ReportView report={report.data} /> : <EmptyView />}
     </div>
+  )
+}
+
+function ActiveParametersCard({ market }: { market: 'cn' | 'us' }) {
+  const isUs = market === 'us'
+  const wyckoffItems = isUs
+    ? [
+        ['基准指数', 'SPY（美股常规盘 RTH）'],
+        ['双边摩擦成本', '0.08%（滑点+费率）'],
+        ['交易制度', 'T+0 · 1 股起买 · 跳空 >+4% 放弃追高'],
+        ['大盘水温闸门 (V1)', 'SPY ≥ MA20 且 MA20 ≥ 3日前（不达标禁开新仓）'],
+        ['影子账本仓位', '初始 $100,000 · 最多 4 仓 · 单日最多 2 只'],
+        ['止损与持有周期', '固定止损 -6%（隔夜跌穿按开盘价）/ 满 5 个交易日退出'],
+        ['动态调权范围', '仅 shadow 对照（0.6x / 1.0x / 1.2x）'],
+        ['回放预筛上限', '按成交额前 2,400 只（每日定时北京 08:30）'],
+      ]
+    : [
+        ['基准指数', '沪深300（000300.SH）'],
+        ['双边摩擦成本', '0.202%（含印花税+佣金+滑点）'],
+        ['交易制度', 'T+1 · 100 股一手'],
+        ['大盘水温闸门 (V1)', '沪深300 ≥ MA20 且 MA20 ≥ 3日前（不达标禁开新仓）'],
+        ['影子账本仓位', '初始 ¥100,000 · 最多 4 仓 · 单日最多 2 只'],
+        ['止损与持有周期', 'T+1 收盘止损 -6% / 满 5 个交易日退出'],
+        ['动态调权范围', '仅 shadow 对照（0.6x / 1.0x / 1.2x）'],
+        ['回放预筛上限', '按成交额前 2,400 只（每日定时北京 19:30）'],
+      ]
+  const martinItems = isUs
+    ? [
+        ['均线与趋势', 'EMA 9 / 21 / 50（5 日斜率向上）· ATR14 · ADR20 ≥ 4.0%'],
+        ['入场触发 (方案 A)', '次日盘中突破信号日最高价 D.high（Buy Stop）'],
+        ['跳空与窄止损', '跳空 >+4% 放弃 · 止损 ≤ 7.0% 且 ≤ 1.35×ATR'],
+        ['查看入口', '读盘室 → 展开底部「收盘筛选」→ 切到「美股」→「Martin 趋势回调」Tab'],
+      ]
+    : [
+        ['当前状态', '未上线（60 日 A/B 实测扣费净收益 -0.04%，仅观察）'],
+        ['独立参数预留', 'ADR20 ≥ 3.0% · 跳空 >+3.5% 放弃 · 止损 ≤ 6.0% · T+1'],
+        ['说明', 'A 股弱市下暂不开启 Martin 选股通道，避免 T+1 锁死风险'],
+      ]
+  return (
+    <details className="mb-6 rounded-xl border border-border bg-card/50 p-4 text-sm">
+      <summary className="cursor-pointer font-medium">
+        当前生效参数口径（{isUs ? '美股' : 'A股'} · 含 Wyckoff 闸门与 Martin 日 K 参数）
+      </summary>
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Wyckoff 漏斗归因 &amp; 影子账本
+          </h3>
+          <dl className="space-y-1.5 text-xs">
+            {wyckoffItems.map(([k, v]) => (
+              <div key={k} className="flex flex-col gap-0.5 border-b border-border/40 pb-1.5 sm:flex-row sm:justify-between sm:gap-4">
+                <dt className="shrink-0 text-muted-foreground">{k}</dt>
+                <dd className="text-right font-medium text-foreground">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <div>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Martin Luk 纯日 K 趋势回调（{isUs ? '已上线美股' : 'A股未启用'}）
+          </h3>
+          <dl className="space-y-1.5 text-xs">
+            {martinItems.map(([k, v]) => (
+              <div key={k} className="flex flex-col gap-0.5 border-b border-border/40 pb-1.5 sm:flex-row sm:justify-between sm:gap-4">
+                <dt className="shrink-0 text-muted-foreground">{k}</dt>
+                <dd className="text-right font-medium text-foreground">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </details>
   )
 }
 
