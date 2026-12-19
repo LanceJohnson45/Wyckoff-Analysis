@@ -250,6 +250,25 @@ export async function fetchKplStockIntraday(stockCode: string, day?: string): Pr
   })
 }
 
+export async function fetchKplIndexIntraday(indexCode: string, day?: string): Promise<KplIntradaySeries> {
+  const code = indexCode.trim().toUpperCase()
+  const ttl = isCnTradingHours() ? 15_000 : 10 * 60_000
+  return cachedCall(`idx-intra:${code}:${day || 'latest'}`, ttl, async () => {
+    const useHist = Boolean(day)
+    const payload: Record<string, string> = useHist
+      ? { c: 'StockL2History', a: 'GetStockTrend', StockID: code, Day: day!.replace(/-/g, '') }
+      : { c: 'StockL2Data', a: 'GetStockTrendIncremental', Type: '1', StockID: code }
+    const raw = await serialPost(
+      useHist ? HIST_URL : LIVE_URL,
+      payload,
+      useHist ? 'apphis.longhuvip.com' : 'apphwhq.longhuvip.com',
+    )
+    const points = parseTrendPoints(raw, true)
+    const preclose = Number(raw.preclose_px ?? points[0]?.price ?? 0)
+    return { code, date: String(raw.day ?? day ?? ''), preclose, points, tradingOpen: isCnTradingHours() }
+  })
+}
+
 export async function fetchKplLonghubang(day?: string): Promise<{ date: string; items: Array<{ code: string; name: string; changePct: string; reason: string; buyAmount: number }> }> {
   return cachedCall(`lhb:${day || 'latest'}`, 60_000, async () => {
     const payload: Record<string, string> = { c: 'LongHuBang', a: 'GetStockList', st: '20', Index: '0', Type: '2' }

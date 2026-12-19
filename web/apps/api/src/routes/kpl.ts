@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Env } from '../app'
 import { authMiddleware } from '../middleware/auth'
 import {
+  fetchKplIndexIntraday,
   fetchKplLonghubang,
   fetchKplMood,
   fetchKplSectorIntraday,
@@ -62,6 +63,16 @@ kplRoutes.get('/stock-intraday', async (c) => {
     return c.json(await fetchKplStockIntraday(code, validDate(c.req.query('date'))), 200)
   } catch {
     return c.json({ error: '个股分时获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/index-intraday', async (c) => {
+  const code = String(c.req.query('code') || 'SH000001').trim().toUpperCase()
+  if (!/^(SH|SZ)\d{6}$/.test(code)) return c.json({ error: '指数代码无效' }, 400)
+  try {
+    return c.json(await fetchKplIndexIntraday(code, validDate(c.req.query('date'))), 200)
+  } catch {
+    return c.json({ error: '指数分时获取失败' }, 502)
   }
 })
 
