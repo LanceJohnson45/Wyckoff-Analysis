@@ -750,14 +750,15 @@ def _rebuild_shadow_ledger(
     # 写入最终账户与持仓快照
     final_mv = sum(p.get("last_mark", p["avg_cost"]) * p["shares"] for p in positions.values())
     final_eq = cash + final_mv
+    final_as_of = sim_dates[-1] if sim_dates else start_day
     cur.execute(
         """
         INSERT INTO personal.shadow_account
-          (account_id, cash, equity, market_value, initial_capital, units, nav_per_unit, updated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, now())
+          (account_id, cash, equity, market_value, initial_capital, units, nav_per_unit, as_of, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
         ON CONFLICT (account_id) DO UPDATE SET
           cash = EXCLUDED.cash, equity = EXCLUDED.equity, market_value = EXCLUDED.market_value,
-          units = EXCLUDED.units, nav_per_unit = EXCLUDED.nav_per_unit, updated_at = now()
+          units = EXCLUDED.units, nav_per_unit = EXCLUDED.nav_per_unit, as_of = EXCLUDED.as_of, updated_at = now()
         """,
         (
             account_id,
@@ -767,6 +768,7 @@ def _rebuild_shadow_ledger(
             INITIAL_CAPITAL,
             INITIAL_CAPITAL,
             round(final_eq / INITIAL_CAPITAL, 6),
+            final_as_of,
         ),
     )
     for code, pos in positions.items():
