@@ -4,6 +4,7 @@ import { Activity, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { IntradayChart, type IntradayData } from '@/components/intraday-chart'
+import { DepthInsightPanel } from '@/components/depth-insight-panel'
 
 async function kplGet<T>(path: `/api/kpl/${string}`): Promise<T> {
   const { data: { session } } = await supabase.auth.getSession()
@@ -145,6 +146,8 @@ export function MarketBoardPage() {
           </div>
         ) : <p className="text-xs text-muted-foreground">{mood.isLoading ? '加载中...' : '点击刷新获取市场情绪'}</p>}
       </section>
+
+      <DepthInsightPanel day={effDay} />
 
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -338,9 +341,9 @@ function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: st
         <div className="space-y-1.5">
           {q.data ? (
             <>
-              <IntradayChart data={q.data} height={110} showAvg={false} />
+              <IntradayChart data={q.data} height={110} showAvg />
               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                <span>{q.data.cached ? '缓存命中' : '已获取最新'}</span>
+                <span>黄线=分时均线（时间累计） · {q.data.cached ? '缓存命中' : '已获取最新'}</span>
                 {ts && <span className="tabular-nums">更新 {ts}</span>}
               </div>
             </>

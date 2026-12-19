@@ -202,16 +202,25 @@ export interface KplIntradaySeries {
 
 function parseTrendPoints(raw: Record<string, unknown>, isStock: boolean): KplIntradayPoint[] {
   const trend = Array.isArray(raw.trend) ? raw.trend : []
+  let priceSum = 0
+  let count = 0
   return trend
     .filter((r): r is unknown[] => Array.isArray(r) && r.length >= 2)
     .map((r) => {
       const price = Number(r[1] ?? 0)
-      const avgRaw = isStock ? Number(r[2] ?? price) : price
+      const validPrice = Number.isFinite(price) && price > 0 ? price : 0
+      if (validPrice > 0) {
+        priceSum += validPrice
+        count += 1
+      }
+      const rawAvg = isStock ? Number(r[2] ?? 0) : 0
+      const runningAvg = count > 0 ? priceSum / count : validPrice
+      const avgPrice = Number.isFinite(rawAvg) && rawAvg > 0 ? rawAvg : runningAvg
       const volRaw = isStock ? Number(r[3] ?? 0) : Number(r[2] ?? 0)
       return {
         time: String(r[0] ?? ''),
-        price: Number.isFinite(price) ? price : 0,
-        avgPrice: Number.isFinite(avgRaw) && avgRaw > 0 ? avgRaw : price,
+        price: validPrice,
+        avgPrice,
         volume: Number.isFinite(volRaw) ? volRaw : 0,
       }
     })
@@ -279,6 +288,104 @@ export async function fetchKplIndexIntraday(indexCode: string, day?: string): Pr
     const preclose = Number(raw.preclose_px ?? points[0]?.price ?? 0)
     return { code, date: String(raw.day ?? day ?? ''), preclose, points, tradingOpen: isCnTradingHours() }
   })
+}
+
+export interface KplDepthInsight {
+  mode: 'intraday' | 'post_market'
+  date: string
+  sign: string
+  up: number
+  down: number
+  limitUp: number
+  actualLimitUp: number
+  limitDown: number
+  actualLimitDown: number
+  volumeWan: number
+  prevVolumeWan: number
+  distribution: Array<{ bucket: string; count: number }>
+  expression: {
+    firstBoard: number
+    secondBoard: number
+    thirdBoard: number
+    highBoard: number
+    secondRate: number
+    thirdRate: number
+    highRate: number
+    brokenRate: number
+    prevLimitUpPerf: number
+    prevContPerf: number
+    prevBrokenPerf: number
+    comment: string
+  } | null
+  brokenStocks: Array<{ code: string; name: string; changePct: number; sector: string }>
+  fetchedAt: string
+  cached?: boolean
+}
+
+export async function fetchKplDepthInsight(day?: string, forceRefresh = false): Promise<KplDepthInsight> {
+  const tradingOpen = isCnTradingHours()
+  const mode: 'intraday' | 'post_market' = !day && tradingOpen ? 'intraday' : 'post_market'
+  const ttl = mode === 'intraday' ? 30_000 : 10 * 60_000
+  const key = `depth:${day || 'latest'}:${mode}`
+  const hit = !forceRefresh && (cache.get(key)?.expires ?? 0) > Date.now()
+
+  const data = await cachedCall(key, ttl, async () => {
+    const dayParam: Record<string, string> = day ? { Day: day } : {}
+    const [zfRaw, exprRaw, brokenRaw] = await Promise.all([
+      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisZhangFuDetail', ...dayParam }, 'apphis.longhuvip.com'),
+      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'ZhangTingExpression', ...dayParam }, 'apphis.longhuvip.com'),
+      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisDaBanList', Type: '0', st: '15', Index: '0', ...dayParam }, 'apphis.longhuvip.com'),
+    ])
+    const info = (zfRaw.info && typeof zfRaw.info === 'object' ? zfRaw.info : {}) as Record<string, unknown>
+    const buckets = ['-10', '-9', '-8', '-7', '-6', '-5', '-4', '-3', '-2', '-1', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
+    const distribution = buckets.map((b) => ({ bucket: b, count: Number(info[b] ?? 0) }))
+    const exprArr = Array.isArray(exprRaw.info) ? exprRaw.info : []
+    const expression = exprArr.length >= 12
+      ? {
+          firstBoard: Number(exprArr[0] ?? 0),
+          secondBoard: Number(exprArr[1] ?? 0),
+          thirdBoard: Number(exprArr[2] ?? 0),
+          highBoard: Number(exprArr[3] ?? 0),
+          secondRate: Number(exprArr[4] ?? 0),
+          thirdRate: Number(exprArr[5] ?? 0),
+          highRate: Number(exprArr[6] ?? 0),
+          brokenRate: Number(exprArr[7] ?? 0),
+          prevLimitUpPerf: Number(exprArr[8] ?? 0),
+          prevContPerf: Number(exprArr[9] ?? 0),
+          prevBrokenPerf: Number(exprArr[10] ?? 0),
+          comment: String(exprArr[11] ?? ''),
+        }
+      : null
+    const brokenList = Array.isArray(brokenRaw.list) ? brokenRaw.list : []
+    const brokenStocks = brokenList
+      .filter((x): x is unknown[] => Array.isArray(x) && x.length >= 12)
+      .slice(0, 12)
+      .map((x) => ({
+        code: String(x[0] ?? ''),
+        name: String(x[1] ?? ''),
+        changePct: Number(x[4] ?? 0),
+        sector: String(x[11] ?? ''),
+      }))
+    return {
+      mode,
+      date: String(zfRaw.date ?? brokenRaw.day ?? day ?? ''),
+      sign: String(info.sign ?? ''),
+      up: Number(info.SZJS ?? 0),
+      down: Number(info.XDJS ?? 0),
+      limitUp: Number(info.ZT ?? 0),
+      actualLimitUp: Number(info.SJZT ?? 0),
+      limitDown: Number(info.DT ?? 0),
+      actualLimitDown: Number(info.SJDT ?? 0),
+      volumeWan: Number(info.qscln ?? 0),
+      prevVolumeWan: Number(info.q_zrcs ?? 0),
+      distribution,
+      expression,
+      brokenStocks,
+      fetchedAt: new Date().toISOString(),
+    }
+  }, forceRefresh)
+
+  return { ...data, cached: hit }
 }
 
 export async function fetchKplLonghubang(day?: string): Promise<{ date: string; items: Array<{ code: string; name: string; changePct: string; reason: string; buyAmount: number }> }> {

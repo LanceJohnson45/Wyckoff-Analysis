@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Env } from '../app'
 import { authMiddleware } from '../middleware/auth'
 import {
+  fetchKplDepthInsight,
   fetchKplIndexIntraday,
   fetchKplLonghubang,
   fetchKplMood,
@@ -74,6 +75,15 @@ kplRoutes.get('/index-intraday', async (c) => {
     return c.json(await fetchKplIndexIntraday(code, validDate(c.req.query('date'))), 200)
   } catch {
     return c.json({ error: '指数分时获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/depth-insight', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchKplDepthInsight(validDate(c.req.query('date')), refresh), 200)
+  } catch {
+    return c.json({ error: '深度透视数据获取失败' }, 502)
   }
 })
 
