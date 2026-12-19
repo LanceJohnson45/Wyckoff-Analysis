@@ -4,6 +4,7 @@ import { ExternalLink, Newspaper, RefreshCw } from 'lucide-react'
 import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { WyckoffLoading } from '@/components/loading'
+import { DailyNewsAiPanel } from '@/components/daily-news-ai'
 
 interface DailyNewsItem {
   id: string
@@ -133,6 +134,7 @@ export function DailyNewsPage() {
                   </a>
                 </div>
               </div>
+              <DailyNewsAiPanel article={articleQuery.data} />
               {articleQuery.data.sections.map((sec, idx) => (
                 <section key={`${sec.heading}-${idx}`} className="space-y-2">
                   <h3 className="inline-block rounded bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
