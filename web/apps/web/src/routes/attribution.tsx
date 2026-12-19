@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import {
@@ -161,7 +161,7 @@ interface PolicyOperationsPayload {
   promotion_checklist_summary?: string
 }
 
-async function fetchLatestReport(): Promise<AttributionReport | null> {
+async function fetchLatestReport(market: 'cn' | 'us'): Promise<AttributionReport | null> {
   // 逐列列出而不是 select('*')：整行里 signal_context_stats_json 一列就有两百多 KB，
   // 页面从来不读它，拉回来只是让首屏多等。列表跟着 AttributionReport 接口走。
   const { data, error } = await supabase
@@ -169,7 +169,7 @@ async function fetchLatestReport(): Promise<AttributionReport | null> {
     .select(
       'report_date,market,window_start,window_end,horizons,signal_stats_json,score_bucket_stats_json,shadow_diff_stats_json,top_winners_json,top_losers_json,recommendations_json,created_at',
     )
-    .eq('market', 'cn')
+    .eq('market', market)
     .order('report_date', { ascending: false })
     .limit(1)
     .maybeSingle()
@@ -180,10 +180,11 @@ async function fetchLatestReport(): Promise<AttributionReport | null> {
 export function AttributionPage() {
   const user = useAuthStore((s) => s.user)
   const userId = user?.id
+  const [market, setMarket] = useState<'cn' | 'us'>('cn')
   const membership = usePlanetMembership(userId)
   const report = useQuery({
-    queryKey: ['strategy-attribution-report'],
-    queryFn: fetchLatestReport,
+    queryKey: ['strategy-attribution-report', market],
+    queryFn: () => fetchLatestReport(market),
     enabled: membership.data?.isActive === true,
   })
 
@@ -196,20 +197,35 @@ export function AttributionPage() {
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Strategy Attribution</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight">策略归因报告</h1>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight">策略归因报告 · {market === 'us' ? '美股' : 'A股'}</h1>
           <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            固定周期结果、形态表现、分数分桶和 shadow 差异的聚合视图。信号级调权会作为漏斗动态策略输入；
-            是否把动态策略从 shadow 晋级到 on 仍需人工确认。
+            A 股与美股采用独立信号归因、基准与动态调权表；是否把动态策略从 shadow 晋级到 on 仍需人工确认。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void report.refetch()}
-          className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <RefreshCw size={15} />
-          刷新
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+            {([['cn', 'A股'], ['us', '美股']] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMarket(key)}
+                className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  market === key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => void report.refetch()}
+            className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <RefreshCw size={15} />
+            刷新
+          </button>
+        </div>
       </div>
       {report.error ? <ErrorBox message={report.error.message} /> : report.data ? <ReportView report={report.data} /> : <EmptyView />}
     </div>

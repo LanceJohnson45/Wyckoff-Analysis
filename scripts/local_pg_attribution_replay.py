@@ -29,48 +29,89 @@ from core.trade_friction import round_trip_cost_pct
 from workflows.market_funnel_job import run_market_funnel
 
 SHADOW_ACCOUNT_ID = "USER_SHADOW:e66942b7-be66-46fe-95ed-ebc7f3b47928"
+SHADOW_ACCOUNT_ID_US = "USER_SHADOW:us:e66942b7-be66-46fe-95ed-ebc7f3b47928"
 INITIAL_CAPITAL = 100_000.0
 MAX_POSITIONS = 4
 HOLD_SESSIONS = 5
 STOP_LOSS_PCT = -0.06
 
 
+def _market_config(market: str) -> dict[str, Any]:
+    if market == "us":
+        return {
+            "market": "us",
+            "account_id": SHADOW_ACCOUNT_ID_US,
+            "bench": "SPY",
+            "cost_pct": 0.08,
+            "lot_size": 1,
+            "t_plus_1": False,
+            "max_gap_up": 0.04,
+            "tmp_output": "/tmp/wyckoff_replay_us_tmp.json",
+        }
+    return {
+        "market": "cn",
+        "account_id": SHADOW_ACCOUNT_ID,
+        "bench": "INDEX:CN:000300",
+        "cost_pct": round_trip_cost_pct(),
+        "lot_size": 100,
+        "t_plus_1": True,
+        "max_gap_up": None,
+        "tmp_output": "/tmp/wyckoff_replay_cn_tmp.json",
+    }
+
+
+def _norm_bar_sym(symbol: str, market: str) -> str:
+    s = symbol.strip().upper()
+    return s[:-3] if (market == "us" and s.endswith(".US")) else s
+
+
 def _rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
 
-def _trade_dates(market_dsn: str, count: int) -> list[date]:
+def _trade_dates(market_dsn: str, count: int, market: str = "cn") -> list[date]:
     with psycopg.connect(market_dsn, connect_timeout=8) as conn:
-        rows = conn.execute(
-            """
-            SELECT date FROM public.stock_hist_cache
-            WHERE symbol = 'INDEX:CN:000300' AND adjust = 'qfq'
-            ORDER BY date DESC LIMIT %s
-            """,
-            (count,),
-        ).fetchall()
+        if market == "us":
+            rows = conn.execute(
+                "SELECT date FROM public.us_daily_bars WHERE symbol = 'SPY' ORDER BY date DESC LIMIT %s",
+                (count,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT date FROM public.stock_hist_cache
+                WHERE symbol = 'INDEX:CN:000300' AND adjust = 'qfq'
+                ORDER BY date DESC LIMIT %s
+                """,
+                (count,),
+            ).fetchall()
     return sorted(r[0] for r in rows)
 
 
-def _already_replayed(personal_dsn: str) -> set[date]:
+def _already_replayed(personal_dsn: str, market: str = "cn") -> set[date]:
     with psycopg.connect(personal_dsn, connect_timeout=8) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT trade_date FROM personal.signal_observations WHERE market = 'cn' AND source = 'pg_replay'"
+            "SELECT DISTINCT trade_date FROM personal.signal_observations WHERE market = %s AND source = 'pg_replay'",
+            (market,),
         ).fetchall()
     return {r[0] for r in rows}
 
 
-def _replay_one_day(target: date, market_dsn: str, personal_dsn: str, max_symbols: int = 2400) -> dict[str, Any]:
+def _replay_one_day(
+    target: date,
+    market_dsn: str,
+    personal_dsn: str,
+    max_symbols: int = 2400,
+    market: str = "cn",
+) -> dict[str, Any]:
+    cfg = _market_config(market)
     t0 = time.monotonic()
     os.environ["WYCKOFF_MARKET_DSN"] = market_dsn
     os.environ["MARKET_FUNNEL_MAX_SYMBOLS"] = str(max_symbols)
     os.environ["MARKET_FUNNEL_WRITE_DB"] = "false"
     os.environ["END_CALENDAR_DAY"] = target.isoformat()
 
-    report = run_market_funnel(
-        "cn",
-        output="/tmp/wyckoff_replay_tmp.json",
-    )
+    report = run_market_funnel(market, output=cfg["tmp_output"])
     cands = report.get("top_candidates") or []
     with psycopg.connect(personal_dsn, connect_timeout=8) as conn:
         with conn.cursor() as cur:
@@ -80,10 +121,10 @@ def _replay_one_day(target: date, market_dsn: str, personal_dsn: str, max_symbol
                     """
                     INSERT INTO personal.signal_observations
                       (market, trade_date, symbol, name, source, score, entry_close, trigger_tags, candidate_status)
-                    VALUES ('cn', %s, '__NONE__', '无触发', 'pg_replay', 0, NULL, '[]'::jsonb, 'empty_day')
+                    VALUES (%s, %s, '__NONE__', '无触发', 'pg_replay', 0, NULL, '[]'::jsonb, 'empty_day')
                     ON CONFLICT (market, trade_date, symbol, source) DO NOTHING
                     """,
-                    (target,),
+                    (market, target),
                 )
             for rank, item in enumerate(cands, 1):
                 sym = str(item.get("symbol") or "").strip()
@@ -94,7 +135,7 @@ def _replay_one_day(target: date, market_dsn: str, personal_dsn: str, max_symbol
                     INSERT INTO personal.signal_observations
                       (market, trade_date, symbol, name, source, score, entry_close,
                        trigger_tags, candidate_rank, features_json, candidate_status)
-                    VALUES ('cn', %s, %s, %s, 'pg_replay', %s, %s, %s::jsonb, %s, %s::jsonb, 'confirmed')
+                    VALUES (%s, %s, %s, %s, 'pg_replay', %s, %s, %s::jsonb, %s, %s::jsonb, 'confirmed')
                     ON CONFLICT (market, trade_date, symbol, source) DO UPDATE SET
                       score = EXCLUDED.score,
                       entry_close = EXCLUDED.entry_close,
@@ -103,6 +144,7 @@ def _replay_one_day(target: date, market_dsn: str, personal_dsn: str, max_symbol
                       features_json = EXCLUDED.features_json
                     """,
                     (
+                        market,
                         target,
                         sym,
                         str(item.get("name") or ""),
@@ -125,46 +167,75 @@ def _replay_one_day(target: date, market_dsn: str, personal_dsn: str, max_symbol
         conn.commit()
     elapsed = round(time.monotonic() - t0, 2)
     gc.collect()
-    return {"date": target.isoformat(), "hits": len(cands), "elapsed_s": elapsed, "max_rss_mb": round(_rss_mb(), 1)}
+    return {
+        "market": market,
+        "date": target.isoformat(),
+        "hits": len(cands),
+        "elapsed_s": elapsed,
+        "max_rss_mb": round(_rss_mb(), 1),
+    }
 
 
-def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[str, Any]:
+def _fetch_bars(
+    market_dsn: str,
+    market: str,
+    syms: list[str],
+    min_day: date,
+    max_day: date,
+) -> tuple[dict[str, dict[date, tuple[float, float, float, float]]], dict[date, tuple[float, float, float, float]]]:
+    cfg = _market_config(market)
+    with psycopg.connect(market_dsn, connect_timeout=8) as mconn:
+        if market == "us":
+            query_syms = sorted({_norm_bar_sym(s, "us") for s in syms} | {cfg["bench"]})
+            bar_rows = mconn.execute(
+                """
+                SELECT symbol, date, open, high, low, close
+                FROM public.us_daily_bars
+                WHERE date BETWEEN %s AND %s AND symbol = ANY(%s::text[])
+                ORDER BY symbol, date
+                """,
+                (min_day, max_day, query_syms),
+            ).fetchall()
+        else:
+            bar_rows = mconn.execute(
+                """
+                SELECT symbol, date, open, high, low, close
+                FROM public.stock_hist_cache
+                WHERE adjust = 'qfq' AND date BETWEEN %s AND %s
+                  AND (symbol = ANY(%s::text[]) OR symbol = %s)
+                ORDER BY symbol, date
+                """,
+                (min_day, max_day, syms, cfg["bench"]),
+            ).fetchall()
+    bars: dict[str, dict[date, tuple[float, float, float, float]]] = {}
+    for sym, d, o, h, l, c in bar_rows:
+        bars.setdefault(sym, {})[d] = (float(o), float(h), float(l), float(c))
+    return bars, bars.get(cfg["bench"], {})
+
+
+def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: str = "cn") -> dict[str, Any]:
     """根据已回放的 signal_observations 计算 T+5/T+10 收益、归因报告、Shadow 调权对照与影子账本。"""
-    cost_pct = round_trip_cost_pct()
+    cfg = _market_config(market)
+    cost_pct = float(cfg["cost_pct"])
     with psycopg.connect(personal_dsn, connect_timeout=8) as pconn:
         obs = pconn.execute(
             """
             SELECT trade_date, symbol, name, score, entry_close, trigger_tags, features_json
             FROM personal.signal_observations
-            WHERE market = 'cn' AND source = 'pg_replay' AND symbol <> '__NONE__'
+            WHERE market = %s AND source = 'pg_replay' AND symbol <> '__NONE__'
             ORDER BY trade_date, candidate_rank
-            """
+            """,
+            (market,),
         ).fetchall()
     if not obs:
-        return {"observations": 0, "outcomes": 0}
+        return {"market": market, "observations": 0, "outcomes": 0}
 
-    all_dates = _trade_dates(market_dsn, 120)
+    all_dates = _trade_dates(market_dsn, 120, market=market)
     date_idx = {d: i for i, d in enumerate(all_dates)}
     syms = sorted({row[1] for row in obs})
     min_day = min(row[0] for row in obs)
     max_day = all_dates[-1]
-
-    with psycopg.connect(market_dsn, connect_timeout=8) as mconn:
-        bar_rows = mconn.execute(
-            """
-            SELECT symbol, date, open, high, low, close
-            FROM public.stock_hist_cache
-            WHERE adjust = 'qfq' AND date BETWEEN %s AND %s
-              AND (symbol = ANY(%s::text[]) OR symbol = 'INDEX:CN:000300')
-            ORDER BY symbol, date
-            """,
-            (min_day, max_day, syms),
-        ).fetchall()
-
-    bars: dict[str, dict[date, tuple[float, float, float, float]]] = {}
-    for sym, d, o, h, l, c in bar_rows:
-        bars.setdefault(sym, {})[d] = (float(o), float(h), float(l), float(c))
-    bench = bars.get("INDEX:CN:000300", {})
+    bars, bench = _fetch_bars(market_dsn, market, syms, min_day, max_day)
 
     outcomes_written = 0
     signal_stats: dict[str, list[tuple[float, float]]] = {}
@@ -173,7 +244,8 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
     with psycopg.connect(personal_dsn, connect_timeout=8) as pconn:
         with pconn.cursor() as cur:
             for tdate, sym, name, score, entry_close, trig_tags, _feat in obs:
-                sym_bars = bars.get(sym, {})
+                bar_key = _norm_bar_sym(sym, market)
+                sym_bars = bars.get(bar_key, {})
                 idx = date_idx.get(tdate)
                 if idx is None or not entry_close or entry_close <= 0:
                     continue
@@ -181,6 +253,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                 by_day.setdefault(tdate, []).append(
                     {
                         "symbol": sym,
+                        "bar_key": bar_key,
                         "name": name,
                         "score": float(score or 0),
                         "close": float(entry_close),
@@ -210,7 +283,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                         INSERT INTO personal.signal_outcomes
                           (market, trade_date, symbol, source, horizon_days, exit_date, entry_close, exit_close,
                            return_pct, benchmark_return_pct, excess_return_pct, max_drawdown_pct, max_gain_pct)
-                        VALUES ('cn', %s, %s, 'pg_replay', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, 'pg_replay', %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         ON CONFLICT (market, trade_date, symbol, source, horizon_days) DO UPDATE SET
                           exit_date = EXCLUDED.exit_date,
                           exit_close = EXCLUDED.exit_close,
@@ -221,6 +294,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                           max_gain_pct = EXCLUDED.max_gain_pct
                         """,
                         (
+                            market,
                             tdate,
                             sym,
                             horizon,
@@ -243,12 +317,18 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
             report_date = max_day
             recs = []
             weights: dict[str, float] = {}
+            signal_stats_json: dict[str, dict[str, Any]] = {"5": {}}
             for sig, vals in sorted(signal_stats.items(), key=lambda kv: -len(kv[1])):
                 cnt = len(vals)
                 wins = sum(1 for r, _ in vals if r > 0)
                 win_rate = round(wins / cnt * 100.0, 2)
                 avg_ret = round(sum(r for r, _ in vals) / cnt, 2)
                 avg_ex = round(sum(e for _, e in vals) / cnt, 2)
+                signal_stats_json["5"][sig] = {
+                    "count": cnt,
+                    "avg_return_pct": avg_ret,
+                    "win_rate_pct": win_rate,
+                }
                 action = (
                     "increase_weight"
                     if (cnt >= 5 and avg_ex > 0.5 and win_rate >= 52)
@@ -263,7 +343,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                     """
                     INSERT INTO personal.signal_health_daily
                       (market, report_date, signal_name, horizon_days, sample_count, win_rate, avg_return_pct, avg_excess_pct, health_status)
-                    VALUES ('cn', %s, %s, 5, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, 5, %s, %s, %s, %s, %s)
                     ON CONFLICT (market, report_date, signal_name, horizon_days) DO UPDATE SET
                       sample_count = EXCLUDED.sample_count,
                       win_rate = EXCLUDED.win_rate,
@@ -272,10 +352,15 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                       health_status = EXCLUDED.health_status,
                       updated_at = now()
                     """,
-                    (report_date, sig, cnt, win_rate, avg_ret, avg_ex, health),
+                    (market, report_date, sig, cnt, win_rate, avg_ret, avg_ex, health),
                 )
                 recs.append(
                     {
+                        "type": "upweight"
+                        if action == "increase_weight"
+                        else ("downweight" if action == "decrease_weight" else "keep"),
+                        "horizon": "5",
+                        "target": sig,
                         "signal": sig,
                         "action": action,
                         "weight": weight,
@@ -308,7 +393,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                 """
                 INSERT INTO personal.signal_policy_shadow_runs
                   (market, trade_date, policy_version, baseline_symbols, shadow_symbols, diff_added, diff_removed, attribution_signal_weights)
-                VALUES ('cn', %s, 'dynamic_shadow_v1', %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
+                VALUES (%s, %s, 'dynamic_shadow_v1', %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
                 ON CONFLICT (market, trade_date, policy_version) DO UPDATE SET
                   baseline_symbols = EXCLUDED.baseline_symbols,
                   shadow_symbols = EXCLUDED.shadow_symbols,
@@ -318,6 +403,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                   updated_at = now()
                 """,
                 (
+                    market,
                     latest_day,
                     json.dumps(base_syms),
                     json.dumps(shadow_syms),
@@ -327,11 +413,12 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                 ),
             )
 
+            market_label = "美股" if market == "us" else "A股"
             shadow_stats = {
                 "policy_governor": {
                     "promotion_status": "shadow_only",
-                    "next_action_summary": "继续在本地 Shadow 对照组积累样本，暂不自动修改正式漏斗权重",
-                    "summary": f"基于 VPS 本地 PG 回放 {len(by_day)} 个有信号交易日、{len(obs)} 条候选（已扣除双边摩擦成本 {cost_pct:.3f}%）",
+                    "next_action_summary": f"继续在本地 {market_label} Shadow 对照组积累样本，暂不自动修改正式漏斗权重",
+                    "summary": f"基于 VPS 本地 PG 回放 {market_label} {len(by_day)} 个有信号交易日、{len(obs)} 条候选（基准 {cfg['bench']}，扣费 {cost_pct:.3f}%）",
                     "promotion_checklist": {
                         "passed": False,
                         "min_days_ok": len(by_day) >= 20,
@@ -344,7 +431,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
                     "effective_date": report_date.isoformat(),
                 },
                 "policy_operations_brief": {
-                    "operator_summary": f"本地 PG 归因已就绪：{len(obs)} 条历史信号完成 T+5/T+10 扣费回测，当前动态调权仅运行在 Shadow 对照层。",
+                    "operator_summary": f"本地 PG {market_label}归因已就绪：{len(obs)} 条历史信号完成 T+5/T+10 扣费回测，当前动态调权仅运行在 Shadow 对照层。",
                 },
                 "latest": {
                     "trade_date": latest_day.isoformat(),
@@ -358,28 +445,32 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str) -> dict[st
             cur.execute(
                 """
                 INSERT INTO personal.strategy_attribution_reports
-                  (market, report_date, window_start, window_end, shadow_diff_stats_json, recommendations_json)
-                VALUES ('cn', %s, %s, %s, %s::jsonb, %s::jsonb)
+                  (market, report_date, window_start, window_end, horizons, signal_stats_json, shadow_diff_stats_json, recommendations_json)
+                VALUES (%s, %s, %s, %s, ARRAY[5, 10], %s::jsonb, %s::jsonb, %s::jsonb)
                 ON CONFLICT (market, report_date) DO UPDATE SET
                   window_start = EXCLUDED.window_start,
                   window_end = EXCLUDED.window_end,
+                  horizons = EXCLUDED.horizons,
+                  signal_stats_json = EXCLUDED.signal_stats_json,
                   shadow_diff_stats_json = EXCLUDED.shadow_diff_stats_json,
                   recommendations_json = EXCLUDED.recommendations_json,
                   updated_at = now()
                 """,
                 (
+                    market,
                     report_date,
                     min_day,
                     max_day,
+                    json.dumps(signal_stats_json, ensure_ascii=False),
                     json.dumps(shadow_stats, ensure_ascii=False),
                     json.dumps(recs, ensure_ascii=False),
                 ),
             )
 
-            # 同步回放影子模拟账本（遵守 T+1、固定手数 100 股、最多 4 仓、持满 5 个交易日或 -6% 止损卖出）
-            _rebuild_shadow_ledger(cur, all_dates, min_day, by_day, bars, cost_pct / 100.0)
+            _rebuild_shadow_ledger(cur, all_dates, min_day, by_day, bars, cfg)
         pconn.commit()
     return {
+        "market": market,
         "observations": len(obs),
         "outcomes": outcomes_written,
         "signals": len(signal_stats),
@@ -393,40 +484,51 @@ def _rebuild_shadow_ledger(
     start_day: date,
     by_day: dict[date, list[dict[str, Any]]],
     bars: dict[str, dict[date, tuple[float, float, float, float]]],
-    cost_rate: float,
+    cfg: dict[str, Any],
 ) -> None:
-    cur.execute("DELETE FROM personal.shadow_positions WHERE account_id = %s", (SHADOW_ACCOUNT_ID,))
-    cur.execute("DELETE FROM personal.shadow_events WHERE account_id = %s", (SHADOW_ACCOUNT_ID,))
-    cur.execute("DELETE FROM personal.shadow_nav_daily WHERE account_id = %s", (SHADOW_ACCOUNT_ID,))
+    account_id = str(cfg["account_id"])
+    cost_rate = float(cfg["cost_pct"]) / 100.0
+    lot_size = int(cfg["lot_size"])
+    t_plus_1 = bool(cfg["t_plus_1"])
+    max_gap_up = cfg["max_gap_up"]
+
+    cur.execute("DELETE FROM personal.shadow_positions WHERE account_id = %s", (account_id,))
+    cur.execute("DELETE FROM personal.shadow_events WHERE account_id = %s", (account_id,))
+    cur.execute("DELETE FROM personal.shadow_nav_daily WHERE account_id = %s", (account_id,))
 
     cash = INITIAL_CAPITAL
-    positions: dict[str, dict[str, Any]] = {}  # code -> {name, shares, avg_cost, opened_idx, opened_on, stop_price}
+    positions: dict[str, dict[str, Any]] = {}
     prev_equity = INITIAL_CAPITAL
     pending_buys: list[dict[str, Any]] = []
     event_seq = 0
 
     sim_dates = [d for d in all_dates if d >= start_day]
     for idx, day in enumerate(sim_dates):
-        # 1. 开盘先执行前一日收盘信号产生的买入计划（次日开盘价成交，遵守 T+1）
+        # 1. 开盘先执行前一日收盘信号产生的买入计划（美股过滤夜盘/盘前 >+4% 跳空追高）
         for cand in pending_buys:
             code = cand["symbol"]
+            bar_key = cand["bar_key"]
             if code in positions or len(positions) >= MAX_POSITIONS:
                 continue
-            bar = bars.get(code, {}).get(day)
+            bar = bars.get(bar_key, {}).get(day)
             if not bar or bar[0] <= 0:
                 continue
             buy_px = bar[0]
+            if max_gap_up is not None and cand["close"] > 0 and (buy_px / cand["close"] - 1.0) > max_gap_up:
+                continue
             budget = min(cash, INITIAL_CAPITAL / MAX_POSITIONS)
-            lots = int(budget / (buy_px * (1 + cost_rate / 2)) // 100)
+            lots = int(budget / (buy_px * (1 + cost_rate / 2)) // lot_size)
             if lots <= 0:
                 continue
-            qty = lots * 100
+            qty = lots * lot_size
             fee = round(buy_px * qty * (cost_rate / 2), 2)
             cash -= buy_px * qty + fee
             positions[code] = {
+                "bar_key": bar_key,
                 "name": cand["name"],
                 "shares": qty,
                 "avg_cost": buy_px,
+                "buy_fee": fee,
                 "opened_idx": idx,
                 "opened_on": day,
                 "stop_price": round(buy_px * (1 + STOP_LOSS_PCT), 2),
@@ -439,7 +541,7 @@ def _rebuild_shadow_ledger(
                 VALUES (%s, %s, %s, %s, %s, 'buy', %s, %s, %s, %s::jsonb)
                 """,
                 (
-                    SHADOW_ACCOUNT_ID,
+                    account_id,
                     f"{day.isoformat()}:buy:{code}:{event_seq}",
                     day,
                     code,
@@ -452,43 +554,71 @@ def _rebuild_shadow_ledger(
             )
         pending_buys = []
 
-        # 2. 收盘检查既有持仓（满足 T+1 后触发止损或持满 5 个交易日卖出）
+        # 2. 检查既有持仓止损与到期卖出（A 股 T+1 收盘判定；美股 T+0 支持盘中止损与隔夜跳空跌穿按开盘价真实成交）
         for code in list(positions):
             pos = positions[code]
-            bar = bars.get(code, {}).get(day)
+            bar = bars.get(pos["bar_key"], {}).get(day)
             if not bar or bar[3] <= 0:
                 continue
-            close_px = bar[3]
+            open_px, _high_px, low_px, close_px = bar
             held = idx - pos["opened_idx"]
-            if held >= 1 and (close_px <= pos["stop_price"] or held >= HOLD_SESSIONS):
-                fee = round(close_px * pos["shares"] * (cost_rate / 2), 2)
-                cash += close_px * pos["shares"] - fee
-                reason = "stop_loss" if close_px <= pos["stop_price"] else f"hold_{HOLD_SESSIONS}d"
-                event_seq += 1
-                cur.execute(
-                    """
-                    INSERT INTO personal.shadow_events
-                      (account_id, event_key, as_of, code, name, event_type, price, qty, reason, fees)
-                    VALUES (%s, %s, %s, %s, %s, 'sell', %s, %s, %s, %s::jsonb)
-                    """,
-                    (
-                        SHADOW_ACCOUNT_ID,
-                        f"{day.isoformat()}:sell:{code}:{event_seq}",
-                        day,
-                        code,
-                        pos["name"],
-                        close_px,
-                        pos["shares"],
-                        reason,
-                        json.dumps({"commission": fee}),
-                    ),
-                )
-                del positions[code]
+            if t_plus_1 and held < 1:
+                continue
+            sell_px: float | None = None
+            reason = ""
+            if open_px <= pos["stop_price"]:
+                sell_px, reason = open_px, "gap_stop_loss"
+            elif (not t_plus_1) and low_px <= pos["stop_price"]:
+                sell_px, reason = pos["stop_price"], "stop_loss"
+            elif close_px <= pos["stop_price"]:
+                sell_px, reason = close_px, "stop_loss"
+            elif held >= HOLD_SESSIONS:
+                sell_px, reason = close_px, f"hold_{HOLD_SESSIONS}d"
+            if sell_px is None:
+                continue
+            fee = round(sell_px * pos["shares"] * (cost_rate / 2), 2)
+            cash += sell_px * pos["shares"] - fee
+            net_pnl = round((sell_px - pos["avg_cost"]) * pos["shares"] - pos["buy_fee"] - fee, 2)
+            ret_pct = round(net_pnl / (pos["avg_cost"] * pos["shares"]) * 100.0, 2) if pos["avg_cost"] > 0 else 0.0
+            round_trip = {
+                "code": code,
+                "name": pos["name"],
+                "qty": pos["shares"],
+                "buy_date": pos["opened_on"].isoformat(),
+                "buy_price": pos["avg_cost"],
+                "sell_date": day.isoformat(),
+                "sell_price": sell_px,
+                "net_pnl": net_pnl,
+                "return_pct": ret_pct,
+                "holding_days": max(held, 1),
+                "reason": reason,
+            }
+            event_seq += 1
+            cur.execute(
+                """
+                INSERT INTO personal.shadow_events
+                  (account_id, event_key, as_of, code, name, event_type, price, qty, reason, fees, payload)
+                VALUES (%s, %s, %s, %s, %s, 'sell', %s, %s, %s, %s::jsonb, %s::jsonb)
+                """,
+                (
+                    account_id,
+                    f"{day.isoformat()}:sell:{code}:{event_seq}",
+                    day,
+                    code,
+                    pos["name"],
+                    sell_px,
+                    pos["shares"],
+                    reason,
+                    json.dumps({"commission": fee}),
+                    json.dumps({"round_trip": round_trip}, ensure_ascii=False),
+                ),
+            )
+            del positions[code]
 
         # 3. 估值并记录每日净值
         mv = 0.0
-        for code, pos in positions.items():
-            bar = bars.get(code, {}).get(day)
+        for _code, pos in positions.items():
+            bar = bars.get(pos["bar_key"], {}).get(day)
             mark = bar[3] if (bar and bar[3] > 0) else pos["avg_cost"]
             pos["last_mark"] = mark
             mv += mark * pos["shares"]
@@ -503,7 +633,7 @@ def _rebuild_shadow_ledger(
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
-                SHADOW_ACCOUNT_ID,
+                account_id,
                 day,
                 round(cash, 2),
                 round(mv, 2),
@@ -532,7 +662,7 @@ def _rebuild_shadow_ledger(
           units = EXCLUDED.units, nav_per_unit = EXCLUDED.nav_per_unit, updated_at = now()
         """,
         (
-            SHADOW_ACCOUNT_ID,
+            account_id,
             round(cash, 2),
             round(final_eq, 2),
             round(final_mv, 2),
@@ -549,7 +679,7 @@ def _rebuild_shadow_ledger(
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
             """,
             (
-                SHADOW_ACCOUNT_ID,
+                account_id,
                 code,
                 pos["name"],
                 pos["shares"],
@@ -575,6 +705,7 @@ def _read_dsn(env_name: str, cred_name: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--market", choices=["cn", "us"], default="cn", help="市场：cn 或 us")
     parser.add_argument("--days", type=int, default=1, help="回放最近 N 个交易日")
     parser.add_argument("--sleep-seconds", type=float, default=2.0, help="每日回放间隔秒数，控频防过载")
     parser.add_argument("--max-symbols", type=int, default=2400, help="单日预筛上限，控内存")
@@ -584,20 +715,20 @@ def main() -> int:
     market_dsn = _read_dsn("WYCKOFF_MARKET_DSN", "wyckoff-attribution.market_dsn")
     personal_dsn = _read_dsn("WYCKOFF_PERSONAL_DSN", "wyckoff-attribution.personal_dsn")
     os.environ["WYCKOFF_MARKET_DSN"] = market_dsn
-    dates = _trade_dates(market_dsn, args.days)
-    done = _already_replayed(personal_dsn)
+    dates = _trade_dates(market_dsn, args.days, market=args.market)
+    done = _already_replayed(personal_dsn, market=args.market)
     todo = [d for d in dates if d not in done]
-    print(f"[replay] target={len(dates)} days, already_done={len(done)}, todo={len(todo)}", flush=True)
+    print(f"[replay:{args.market}] target={len(dates)} days, already_done={len(done)}, todo={len(todo)}", flush=True)
 
     for idx, day in enumerate(todo, 1):
-        res = _replay_one_day(day, market_dsn, personal_dsn, max_symbols=args.max_symbols)
-        print(f"[replay] {idx}/{len(todo)} {json.dumps(res, ensure_ascii=False)}", flush=True)
+        res = _replay_one_day(day, market_dsn, personal_dsn, max_symbols=args.max_symbols, market=args.market)
+        print(f"[replay:{args.market}] {idx}/{len(todo)} {json.dumps(res, ensure_ascii=False)}", flush=True)
         if idx < len(todo) and args.sleep_seconds > 0:
             time.sleep(args.sleep_seconds)
 
     if not args.skip_reports:
-        summary = _compute_outcomes_and_reports(market_dsn, personal_dsn)
-        print(f"[attribution+shadow] {json.dumps(summary, ensure_ascii=False)}", flush=True)
+        summary = _compute_outcomes_and_reports(market_dsn, personal_dsn, market=args.market)
+        print(f"[attribution+shadow:{args.market}] {json.dumps(summary, ensure_ascii=False)}", flush=True)
     return 0
 
 

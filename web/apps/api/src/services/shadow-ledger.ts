@@ -1,4 +1,10 @@
 export const SHADOW_ACCOUNT_ID = 'USER_SHADOW:e66942b7-be66-46fe-95ed-ebc7f3b47928'
+export const SHADOW_ACCOUNT_ID_US = 'USER_SHADOW:us:e66942b7-be66-46fe-95ed-ebc7f3b47928'
+export type ShadowMarket = 'cn' | 'us'
+
+export function shadowAccountIdForMarket(market: ShadowMarket = 'cn'): string {
+  return market === 'us' ? SHADOW_ACCOUNT_ID_US : SHADOW_ACCOUNT_ID
+}
 export const SHADOW_DISCLAIMER = '策略按威科夫漏斗跑纸面账；非投资建议'
 
 export const SHADOW_TABLES = [
@@ -335,8 +341,8 @@ export function showcaseLeaksSensitiveFields(payload: ShadowLedgerPayload): stri
   )
 }
 
-export async function loadShadowSnapshot(client: ShadowAdminClient): Promise<ShadowSnapshot> {
-  const accountId = assertShadowAccount(SHADOW_ACCOUNT_ID)
+export async function loadShadowSnapshot(client: ShadowAdminClient, market: ShadowMarket = 'cn'): Promise<ShadowSnapshot> {
+  const accountId = assertShadowAccount(shadowAccountIdForMarket(market))
   const [accountResult, navResult, positionResult, eventResult] = await Promise.all([
     shadowTable(client, 'shadow_account').select(
       'account_id,cash,equity,market_value,initial_capital,as_of',

@@ -13,6 +13,7 @@ export const shadowLedgerRoutes = new Hono<{ Bindings: Env }>()
 
 shadowLedgerRoutes.get('/', async (c) => {
   const asOf = c.req.query('asOf') || undefined
+  const market = c.req.query('market') === 'us' ? 'us' : 'cn'
   try {
     const authHeader = c.req.header('Authorization')
     const tier = await resolveShadowTier(c.env, authHeader)
@@ -20,7 +21,7 @@ shadowLedgerRoutes.get('/', async (c) => {
     const client = c.env.SUPABASE_SERVICE_ROLE_KEY
       ? createAdminSupabase(c.env)
       : (authHeader?.startsWith('Bearer ') ? createUserSupabase(c.env, authHeader.slice(7).trim()) : createAdminSupabase(c.env))
-    const snapshot = await loadShadowSnapshot(client as unknown as ShadowAdminClient)
+    const snapshot = await loadShadowSnapshot(client as unknown as ShadowAdminClient, market)
     return c.json(buildShadowLedgerPayload(snapshot, tier, asOf))
   } catch (error) {
     return shadowLedgerError(c, error)

@@ -1047,11 +1047,11 @@ function jsonMapOrNull(value: unknown): Record<string, unknown> | null {
   }
 }
 
-export async function execQueryAttribution(deps: ToolDeps, limit: number): Promise<string> {
+export async function execQueryAttribution(deps: ToolDeps, limit: number, market: 'cn' | 'us' = 'cn'): Promise<string> {
   const { data } = await deps.supabase
     .from('strategy_attribution_reports')
     .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')
-    .eq('market', 'cn')
+    .eq('market', market)
     .order('report_date', { ascending: false })
     .limit(Math.max(Math.trunc(limit) || 1, 1))
 

@@ -737,7 +737,7 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
     market_history: tool({ description: '回看大盘指数过去N个交易日K线，分析量价关系和威科夫阶段。A股支持 sse/csi300/szse/chinext，美股支持 spy/qqq/iwm。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['sse', 'csi300', 'szse', 'chinext', 'spy', 'qqq', 'iwm']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'sse') }),
     stock_news: tool({ description: 'A股个股近期消息（东方财富），用于核证量价结构判断。两条模型通道都可用，不依赖服务端联网检索。', inputSchema: z.object({ code: z.string(), name: z.string().nullable(), limit: z.number().nullable() }), execute: ({ code, name, limit }) => execStockNews(deps, code, name, limit ?? 12) }),
     query_recommendations: tool({ description: '查询形态复盘记录；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ limit: z.number(), market: z.enum(['cn', 'us']).nullable() }), execute: ({ limit, market }) => execQueryRecommendations(deps, limit, market ?? 'cn') }),
-    query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryAttribution(deps, limit) }),
+    query_attribution: tool({ description: '查询策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ limit: z.number(), market: z.enum(['cn', 'us']).nullable().optional() }), execute: ({ limit, market }) => execQueryAttribution(deps, limit, market ?? 'cn') }),
   }
 }
 

@@ -16,6 +16,16 @@ import { installCloudflareWebAnalytics } from '@/lib/product-analytics'
 
 installCloudflareWebAnalytics()
 
+// 热更新部署后，旧标签页懒加载旧 hash chunk 可能 404；自动无感刷新一次拉取最新入口。
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault()
+  const key = 'wyckoff.chunk_reload'
+  if (sessionStorage.getItem(key) === '1') return
+  sessionStorage.setItem(key, '1')
+  window.location.reload()
+})
+window.addEventListener('load', () => sessionStorage.removeItem('wyckoff.chunk_reload'))
+
 // 手机遥控页。独立外壳 —— 不套 AppLayout（那是桌面侧栏布局），也不进 AuthGuard
 // 的重定向流程（未登录时它自己显示「需要重新扫码」而不是跳走）。
 const RemotePage = lazy(() => import('@/routes/remote').then(m => ({ default: m.RemotePage })))

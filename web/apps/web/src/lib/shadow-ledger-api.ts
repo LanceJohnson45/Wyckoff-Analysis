@@ -109,8 +109,13 @@ export async function requestShadowLedger(
   asOf?: string,
   fetcher: typeof fetch = fetch,
   rpcLoader: ShadowRpcLoader = loadShadowLedgerViaRpc,
+  market: 'cn' | 'us' = 'cn',
 ): Promise<ShadowLedgerPayload> {
-  const query = asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''
+  const params = new URLSearchParams()
+  if (asOf) params.set('asOf', asOf)
+  if (market === 'us') params.set('market', 'us')
+  const qs = params.toString()
+  const query = qs ? `?${qs}` : ''
   const response = await fetcher(apiUrl(`/api/shadow-ledger${query}` as `/api/${string}`), {
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
   })
