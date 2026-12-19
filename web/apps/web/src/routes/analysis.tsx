@@ -9,6 +9,7 @@ import { MarkdownContent } from '@/components/markdown'
 import { KlineChart } from '@/components/kline-chart'
 import { NewsEventCards } from '@/components/news-event-cards'
 import { useNewsChartEvents } from '@/lib/news-chart-events'
+import { EventRiskBanner } from '@/components/event-risk-banner'
 import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchController } from '@/components/stock-search-box'
 import { usePreferences } from '@/lib/preferences'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
@@ -60,6 +61,7 @@ export function AnalysisPage() {
         <h1 className="mb-4 text-xl font-semibold">{t('analysis.title')}</h1>
         <MissingConfigBanner prerequisites={prerequisites} />
         <SearchForm search={search} loading={runner.loading} disabled={disabled} onAnalyze={runner.handleAnalyze} onClearError={() => runner.setError('')} />
+        <EventRiskBanner symbol={runner.result?.symbol || search.symbol} />
         {runner.error && <div className="mt-3 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">{runner.error}</div>}
       </div>
       <AnalysisContent
@@ -100,7 +102,7 @@ function useAnalysisHistory(userId: string | undefined, result: AnalysisResult |
 function useUrlSymbol(setSymbol: Dispatch<SetStateAction<string>>) {
   const [searchParams] = useSearchParams()
   useEffect(() => {
-    const code = searchParams.get('code')?.trim().toUpperCase()
+    const code = (searchParams.get('code') || searchParams.get('symbol') || '').trim().toUpperCase()
     if (code && isSupportedKlineCode(code)) setSymbol(code)
   }, [searchParams, setSymbol])
 }
@@ -570,7 +572,8 @@ export const ANALYSIS_SYSTEM_PROMPT = `你是威科夫分析大师，主框架�
 输出结构：
 1. 技术面结论：威科夫阶段、量价供需、支撑阻力、主力意图。
 2. 价值面校准：只引用给定摘要中的关键指标，说明它如何影响风险/置信度。
-3. 综合策略：观察/试错/持有/减仓等动作条件，包含失效位和风险提示。
+3. 综合策略：观察/试错/持有/减仓等动作条件，包含失效位、按单笔 1% 净值风险估算的建议仓位上限与风险提示。
+4. 反向挑刺（强制空头视角）：必须明确列出这只票最可能让你亏钱的 3 个硬伤（结合公告/财报窗口/行业高波/量价背离或盈亏比缺陷），严禁只写看多理由。
 
 请用简洁、专业的中文 markdown 回答。`
 

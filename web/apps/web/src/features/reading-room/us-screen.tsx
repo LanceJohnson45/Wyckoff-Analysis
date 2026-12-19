@@ -68,6 +68,11 @@ function MartinList({ rows, zh }: { rows: MartinItem[]; zh: boolean }) {
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
               <span className="font-medium text-foreground">触发价(Buy Stop) {r.trigger_high.toFixed(2)}</span>
               <span className="font-medium text-rose-700 dark:text-rose-300">止损价 {r.stop_low.toFixed(2)} (-{r.stop_dist_pct.toFixed(1)}%)</span>
+              {r.stop_dist_pct > 0 && (
+                <span className="font-medium text-blue-700 dark:text-blue-300">
+                  1%风险仓位上限 ≤ {Math.min(25, Math.round((100 / r.stop_dist_pct) * 10) / 10)}%
+                </span>
+              )}
               <span>收盘 {r.close.toFixed(2)}</span>
               {r.adr_20 != null && <span>ADR20 {r.adr_20.toFixed(1)}%</span>}
               {r.rs_20 != null && <span>RS20 {r.rs_20 >= 0 ? '+' : ''}{r.rs_20.toFixed(1)}%</span>}

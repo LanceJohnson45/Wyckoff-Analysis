@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { benchmarks, screenReport, screenReportDetail, usReview, type DailyMarketReader, type ScreenReportPayload } from '@wyckoff/shared'
 import type { Env } from '../app'
 import { authMiddleware, createUserSupabase, type AuthContext } from '../middleware/auth'
+import { getEventRiskReport } from '../services/event-risk'
 import { getOrFetchFundamentals } from '../services/fundamentals'
 import { marketKey } from '../services/market-reader'
 
@@ -152,4 +153,11 @@ marketRoutes.get('/fundamentals', async (c) => {
   const supabase = createUserSupabase(c.env, accessToken)
   const snapshot = await getOrFetchFundamentals(supabase, symbol)
   return c.json(snapshot, 200, privateHeaders)
+})
+
+marketRoutes.get('/event-risk', async (c) => {
+  const symbol = String(c.req.query('symbol') || '').trim()
+  if (!symbol || symbol.length > 32) return c.json({ error: '代码参数无效' }, 400)
+  const report = await getEventRiskReport(symbol)
+  return c.json(report, 200, privateHeaders)
 })
