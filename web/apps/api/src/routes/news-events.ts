@@ -7,13 +7,14 @@ import { getEventRiskReport, type OfficialNotice } from '../services/event-risk'
 export const newsEventsRoutes = new Hono<{ Bindings: Env }>()
 newsEventsRoutes.use('*', authMiddleware)
 
-function classifyKind(title: string, category: string): NewsEventKind {
+function classifyKind(title: string, category: string): NewsEventKind | null {
   const text = `${category} ${title}`
   if (/问询函|监管函|警示函|立案|处罚|证监会|NT\s*10-/i.test(text)) return 'regulatory'
   if (/退市|\*ST|风险警示|违规|诉讼|仲裁|异常波动|424B5|S-3|F-3/i.test(text)) return 'risk'
   if (/10-K|10-Q|年报|中报|一季报|三季报|业绩|预亏|预增|预减|扭亏|earnings/i.test(text)) return 'earnings'
-  if (/减持|增持|回购|股权|解禁|限售|Form\s*4/i.test(text)) return 'holder'
-  return 'deal'
+  if (/减持|增持|回购|股权激励|解禁|限售股上市|Form\s*4/i.test(text)) return 'holder'
+  if (/中标|重大合同|签订.*合同|收购|并购|重组|向特定对象发行|定增|战略投资|对外投资|8-K/i.test(text)) return 'deal'
+  return null
 }
 
 function classifySentiment(title: string): NewsSentiment {
@@ -36,10 +37,14 @@ function mapNoticeToEvent(
   end: string,
 ): NewsChartEvent | null {
   if (!notice.date) return null
+  if (/独立董事|法律意见书|章程|制度|管理办法|议事规则|专门委员会|股东大会.*通知|董事会决议|监事会决议/.test(notice.title)) {
+    return null
+  }
   if ((start && notice.date < start) || (end && notice.date > end)) return null
   const aligned = alignSession(notice.date, sessions)
   if (!aligned) return null
   const kind = classifyKind(notice.title, notice.category)
+  if (!kind) return null
   return {
     date: aligned,
     kind,
@@ -67,12 +72,14 @@ newsEventsRoutes.get('/', async (c) => {
   }
   try {
     const report = await getEventRiskReport(code)
-    const events: NewsChartEvent[] = []
+    const byDate = new Map<string, NewsChartEvent>()
     for (const notice of report.notices) {
       const mapped = mapNoticeToEvent(notice, report.source, sessions, start, end)
-      if (mapped) events.push(mapped)
-      if (events.length >= 8) break
+      if (!mapped) continue
+      const existing = byDate.get(mapped.date)
+      if (!existing || mapped.score > existing.score) byDate.set(mapped.date, mapped)
     }
+    const events = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
     return c.json({ events }, 200, { 'Cache-Control': 'private, max-age=300' })
   } catch {
     return c.json({ events: [] }, 200)
