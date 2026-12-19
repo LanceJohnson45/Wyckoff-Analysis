@@ -58,10 +58,19 @@ export interface KlineRow {
 
 export interface MarketBreadth { date: string; total: number; up: number; down: number; flat: number; up5: number; down5: number }
 
+export interface StockTagProfile {
+  industry?: string
+  industrySw?: string
+  concepts: string[]
+  indexFunds: string[]
+}
+
 export interface DailyMarketReader {
   (symbols: string[], count: number, index?: boolean): Promise<Record<string, KlineRow[]>>
   /** 全市场涨跌家数（行情库个股日线聚合）；样本不足或不可用时为 null。 */
   breadth?: () => Promise<MarketBreadth | null>
+  /** 从 public.instrument_tags 批量读取行业、申万行业、题材概念和资金/指数标签。 */
+  tags?: (market: 'cn' | 'us', symbols: string[]) => Promise<Record<string, StockTagProfile>>
 }
 
 export interface ToolDeps {

@@ -18,11 +18,20 @@ const directory = '/var/lib/wyckoff-screen'
 const privateHeaders = { 'Cache-Control': 'private, no-store' }
 const screenMarketQuery = z.enum(['us', 'cn']).default('us')
 
-async function screen(market: 'us' | 'cn', date?: string) {
+async function screen(market: 'us' | 'cn', date?: string, reader?: DailyMarketReader) {
   const file = date ? `${market}-${date}.json` : `${market}_result.json`
   const report = screenReport.parse(JSON.parse(await readFile(`${directory}/${file}`, 'utf8')))
   if (report.market !== market) throw new Error('Report market mismatch')
   if (date && date !== report.fetch_stats.as_of) throw new Error('Report date mismatch')
+  if (reader?.tags) {
+    const syms = [
+      ...report.top_candidates.map((c) => c.symbol),
+      ...(report.top_trend_watch ?? []).slice(0, 20).map((t) => t.code),
+    ]
+    const tagMap = await reader.tags(market, syms).catch(() => ({} as Record<string, import('@wyckoff/shared').StockTagProfile>))
+    report.top_candidates = report.top_candidates.map((c) => ({ ...c, tags: tagMap[c.symbol] }))
+    report.top_trend_watch = (report.top_trend_watch ?? []).slice(0, 20).map((t) => ({ ...t, tags: tagMap[t.code] }))
+  }
   return report
 }
 
@@ -62,13 +71,13 @@ export async function buildReview(
   bars: DailyMarketReader,
   date?: string,
 ): Promise<z.infer<typeof usReview>> {
-  const latest = await screen(market)
+  const latest = await screen(market, undefined, bars)
   const asOf = latest.fetch_stats.as_of
   const archives = (await readdir(directory))
     .filter(s => s.startsWith(`${market}-`) && /^[a-z]{2}-\d{4}-\d{2}-\d{2}\.json$/.test(s))
     .map(s => s.slice(3, 13)).filter(d => d < asOf).sort().reverse().slice(0, 29)
   if (date && date !== asOf && !archives.includes(date)) throw new Error('NO_SUCH_DATE')
-  const report = date && date !== asOf ? await screen(market, date) : latest
+  const report = date && date !== asOf ? await screen(market, date, bars) : latest
   return review(report, [asOf, ...archives], bars)
 }
 
@@ -107,7 +116,7 @@ marketRoutes.get('/benchmarks', async (c) => {
 
 marketRoutes.get('/us-screen', async (c) => {
   try {
-    return c.json(await screen('us'), 200, privateHeaders)
+    return c.json(await screen('us', undefined, c.env.MARKET), 200, privateHeaders)
   } catch {
     return c.json({ error: '暂时没有可用的美股收盘筛选报告' }, 503)
   }
@@ -115,7 +124,7 @@ marketRoutes.get('/us-screen', async (c) => {
 
 marketRoutes.get('/cn-screen', async (c) => {
   try {
-    return c.json(await screen('cn'), 200, privateHeaders)
+    return c.json(await screen('cn', undefined, c.env.MARKET), 200, privateHeaders)
   } catch {
     return c.json({ error: '暂时没有可用的 A 股收盘筛选报告' }, 503)
   }

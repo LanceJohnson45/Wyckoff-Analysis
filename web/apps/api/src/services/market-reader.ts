@@ -1,4 +1,4 @@
-import type { DailyMarketReader, KlineRow, MarketBreadth } from '@wyckoff/shared'
+import type { DailyMarketReader, KlineRow, MarketBreadth, StockTagProfile } from '@wyckoff/shared'
 import postgres from 'postgres'
 
 export function marketKey(raw: string, index = false): string {
@@ -77,6 +77,25 @@ export function createMarketReader(dsn: string): DailyMarketReader {
     const value: MarketBreadth = { date: anchor.date, ...row }
     cached = { at: Date.now(), value }
     return value
+  }
+  reader.tags = async (market, symbols) => {
+    const clean = [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))].slice(0, 120)
+    if (!clean.length) return {}
+    const rows = await sql<{ symbol: string; tag_type: string; tag_name: string }[]>`
+      SELECT symbol, tag_type, tag_name
+      FROM public.instrument_tags
+      WHERE market = ${market} AND symbol = ANY(${clean}::text[])
+      ORDER BY symbol, tag_type, tag_name`
+    const out: Record<string, StockTagProfile> = {}
+    for (const row of rows) {
+      const profile = out[row.symbol] ?? { concepts: [], indexFunds: [] }
+      if (row.tag_type === 'industry' && !profile.industry) profile.industry = row.tag_name
+      else if (row.tag_type === 'industry_sw' && !profile.industrySw) profile.industrySw = row.tag_name
+      else if (row.tag_type === 'concept' && profile.concepts.length < 8) profile.concepts.push(row.tag_name)
+      else if (row.tag_type === 'index_fund' && profile.indexFunds.length < 5) profile.indexFunds.push(row.tag_name)
+      out[row.symbol] = profile
+    }
+    return out
   }
   return reader
 }

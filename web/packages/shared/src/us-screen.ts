@@ -2,13 +2,49 @@ import { z } from 'zod'
 
 const count = z.number().int().nonnegative()
 
-const candidate = z.object({
-  symbol: z.string(), name: z.string(), triggers: z.array(z.string()), raw_triggers: z.array(z.string()),
+const stockTags = z.object({
+  industry: z.string().optional(),
+  industrySw: z.string().optional(),
+  concepts: z.array(z.string()).default([]),
+  indexFunds: z.array(z.string()).default([]),
 })
-// 内部工具可以多读排序分与入场质量；HTTP 投影只给公开字段，别把研究用的打分漏出去。
+
+const candidate = z.object({
+  symbol: z.string(),
+  name: z.string(),
+  triggers: z.array(z.string()),
+  raw_triggers: z.array(z.string()),
+  latest_close: z.number().nullable().optional(),
+  support_level: z.number().nullable().optional(),
+  bias_20: z.number().nullable().optional(),
+  bias_200: z.number().nullable().optional(),
+  rs_10: z.number().nullable().optional(),
+  min_vol_ratio_5d: z.number().nullable().optional(),
+  avg_amount_20_yi: z.number().nullable().optional(),
+  springboard_grade: z.string().nullable().optional(),
+  springboard_touch_count: z.number().nullable().optional(),
+  entry_quality_tag: z.string().nullable().optional(),
+  tags: stockTags.optional(),
+})
+
+const trendWatchItem = z.object({
+  code: z.string(),
+  name: z.string().optional(),
+  sector: z.string().optional(),
+  ret20: z.number().optional(),
+  ret60: z.number().optional(),
+  ret120: z.number().optional(),
+  vol_ratio_5_20: z.number().optional(),
+  bias200_pct: z.number().optional(),
+  score: z.number().optional(),
+  risk: z.string().optional(),
+  reason: z.string().optional(),
+  tags: stockTags.optional(),
+})
+
+// 内部工具可以多读排序分与入场质量
 const detailedCandidate = candidate.extend({
   score: z.number().optional(), priority_score: z.number().optional(),
-  entry_quality_tag: z.string().nullable().optional(), latest_close: z.number().nullable().optional(),
 })
 export const benchmarks = z.record(z.array(z.object({ date: z.string().date(), close: z.number().positive() })).max(2))
 const price = z.number().positive().nullable()
@@ -29,6 +65,7 @@ export const usScreen = z.object({
     benchmark_symbol: z.string(), sector_coverage: count,
   }),
   top_candidates: z.array(candidate).max(100),
+  top_trend_watch: z.array(trendWatchItem).max(100).optional().default([]),
 })
 
 /** 服务端读盘室工具用的完整报告；只在进程内流转，不挂在 HTTP 上。 */
