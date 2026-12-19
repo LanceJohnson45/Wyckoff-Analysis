@@ -14,6 +14,8 @@ import {
 } from './agent-market'
 import { buildValuePrompt, buildValueScore } from './agent-value'
 import { resolveExecutionGate } from './market-regime-gate'
+import type { ScreenMarket, ScreenReportPayload } from './us-screen'
+import { formatFunnelReviewDigest, type PatternReviewPayload } from './pattern-review'
 import { checkPriceBasis, formatPriceBasisNote } from './price-basis'
 import {
   attributionFormalDynamicLabel,
@@ -54,7 +56,25 @@ export interface KlineRow {
   volume: number
 }
 
+export interface MarketBreadth { date: string; total: number; up: number; down: number; flat: number; up5: number; down5: number }
+
+export interface DailyMarketReader {
+  (symbols: string[], count: number, index?: boolean): Promise<Record<string, KlineRow[]>>
+  /** 全市场涨跌家数（行情库个股日线聚合）；样本不足或不可用时为 null。 */
+  breadth?: () => Promise<MarketBreadth | null>
+}
+
 export interface ToolDeps {
+  market?: DailyMarketReader
+  /**
+   * 个人站才有的本地收盘筛选报告读取器（/var/lib/wyckoff-screen）。
+   * 公共 Worker 没有这份文件，于是保留读 recommendation_tracking 的旧路径。
+   */
+  screenReport?: (market: ScreenMarket) => Promise<ScreenReportPayload | null>
+  /** 个人站的复盘读数：报告 + 行情库算出的 T+N 表现，替代读不到的推荐表。 */
+  patternReview?: (market: ScreenMarket) => Promise<PatternReviewPayload | null>
+  /** 服务端懒加载基本面（美股 SEC EDGAR / A 股东财 F10，带数据库缓存）。 */
+  fundamentals?: (code: string) => Promise<ValueSnapshot>
   supabase: SupabaseClient
   fetch: typeof globalThis.fetch
   generateText: typeof GenerateTextFn
@@ -68,7 +88,7 @@ export interface LLMToolConfig {
   base_url: string
 }
 
-export type KlineDataSource = 'tickflow' | 'tushare' | 'mixed' | 'none'
+export type KlineDataSource = 'postgresql' | 'tickflow' | 'tushare' | 'mixed' | 'none'
 
 export interface KlineDataQuality {
   source: KlineDataSource
@@ -112,7 +132,7 @@ export const ANALYZE_STOCK_OUTPUT_SCHEMA = z.object({
   data_source: z.string().nullable().optional(),
   data_asof: z.string().nullable().optional(),
   data_quality: z.object({
-    source: z.enum(['tickflow', 'tushare', 'mixed', 'none']),
+    source: z.enum(['postgresql', 'tickflow', 'tushare', 'mixed', 'none']),
     latestTradingDate: z.string().nullable(),
     coverageStart: z.string().nullable(),
     coverageEnd: z.string().nullable(),
@@ -194,6 +214,7 @@ export function buildKlineDigest(data: KlineRow[]): string {
 }
 
 export async function fetchUserDataKeys(deps: ToolDeps, userId: string): Promise<{ tickflow: string | null; tushare: string | null }> {
+  if (deps.market) return { tickflow: null, tushare: null }
   const { data } = await deps.supabase
     .from('user_settings')
     .select('tickflow_api_key, tushare_token')
@@ -224,6 +245,21 @@ export async function fetchMarketWatchSnapshot(
   const fetchedAt = new Date().toISOString()
   if (requestedCodes.length === 0) {
     return { state: 'empty', source: 'none', requestedCodes, quotes: [], fetchedAt, fromCache: false }
+  }
+  if (deps.market) {
+    const bars = await deps.market(requestedCodes, 2)
+    const quotes = requestedCodes.map(requestedCode => {
+      const rows = bars[requestedCode] || []
+      const row = rows.at(-1)
+      const previousClose = rows.at(-2)?.close ?? null
+      return {
+        requestedCode, symbol: marketWatchSymbol(requestedCode), price: row?.close ?? null,
+        previousClose, changePct: row && previousClose ? (row.close / previousClose - 1) * 100 : null,
+        volume: row?.volume ?? null, asOf: row?.date ?? null,
+      }
+    })
+    if (!quotes.some(q => q.price != null)) return buildUnavailableMarketWatch(requestedCodes, fetchedAt, '行情库缺少观察篮日线')
+    return { state: 'ready', source: 'postgresql', requestedCodes, quotes, fetchedAt, fromCache: false }
   }
   const cachedSnapshot = readFreshMarketWatchSnapshot(cached, requestedCodes)
   if (cachedSnapshot) return cachedSnapshot
@@ -367,30 +403,44 @@ async function fetchKlineViaTushare(deps: ToolDeps, code: string, token: string,
       date: dt.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
       open: Number(row[1] || 0) * ratio, high: Number(row[2] || 0) * ratio,
       low: Number(row[3] || 0) * ratio, close: Number(row[4] || 0) * ratio,
-      volume: Number(row[5] || 0),
+      volume: Number(row[5] || 0) * 100,
     }
   }).filter((d): d is KlineRow => d !== null && d.date !== '' && d.close > 0)
 }
 
+function normalizeShareVolume(close: number, volume: number, amount: number): number {
+  if (close > 0 && volume > 0 && amount > 0) {
+    const ratio = (amount / volume) / close
+    if (ratio >= 30 && ratio <= 300) return volume * 100
+  }
+  return volume
+}
+
 function parseKlineRows(rows: unknown[]): KlineRow[] {
-  return (rows as Record<string, unknown>[]).map(r => ({
-    date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
-    open: Number(r.open || 0),
-    high: Number(r.high || 0),
-    low: Number(r.low || 0),
-    close: Number(r.close || 0),
-    volume: Number(r.volume || r.vol || 0),
-  })).filter(d => d.date && d.close > 0)
+  return (rows as Record<string, unknown>[]).map(r => {
+    const close = Number(r.close || 0)
+    return {
+      date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
+      open: Number(r.open || 0),
+      high: Number(r.high || 0),
+      low: Number(r.low || 0),
+      close,
+      volume: normalizeShareVolume(close, Number(r.volume || r.vol || 0), Number(r.amount || 0)),
+    }
+  }).filter(d => d.date && d.close > 0)
 }
 
 function parseTickFlowTable(table: Record<string, unknown[]>): KlineRow[] {
   const ts = Array.isArray(table.timestamp) ? table.timestamp : []
   if (ts.length === 0) return []
-  const o = table.open || [], h = table.high || [], l = table.low || [], c = table.close || [], v = table.volume || []
-  return ts.map((t, i) => ({
-    date: formatTimestamp(t), open: Number(o[i] || 0), high: Number(h[i] || 0),
-    low: Number(l[i] || 0), close: Number(c[i] || 0), volume: Number(v[i] || 0),
-  })).filter(d => d.date && d.close > 0)
+  const o = table.open || [], h = table.high || [], l = table.low || [], c = table.close || [], v = table.volume || [], a = table.amount || []
+  return ts.map((t, i) => {
+    const close = Number(c[i] || 0)
+    return {
+      date: formatTimestamp(t), open: Number(o[i] || 0), high: Number(h[i] || 0),
+      low: Number(l[i] || 0), close, volume: normalizeShareVolume(close, Number(v[i] || 0), Number(a[i] || 0)),
+    }
+  }).filter(d => d.date && d.close > 0)
 }
 
 function findTickFlowTable(data: unknown, symbol: string): Record<string, unknown[]> | null {
@@ -458,6 +508,10 @@ export async function fetchKlineForAgentWithQuality(
   keys: { tickflow: string | null; tushare: string | null },
   _userId: string,
 ): Promise<{ rows: KlineRow[]; quality: KlineDataQuality }> {
+  if (deps.market) {
+    const rows = (await deps.market([code], 320))[code] ?? []
+    return { rows, quality: buildKlineDataQuality('postgresql', 320, rows) }
+  }
   const end = new Date(); end.setDate(end.getDate() - 1)
   const start = new Date(); start.setDate(start.getDate() - 500)
   const fmt = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '')
@@ -488,6 +542,7 @@ export async function fetchKlineForAgent(
 }
 
 export async function fetchValueSnapshotForAgent(deps: ToolDeps, code: string, keys: { tickflow: string | null; tushare: string | null }): Promise<ValueSnapshot> {
+  if (deps.fundamentals) return deps.fundamentals(code)
   return fetchValueSnapshotWithFetch(deps.fetch, code, keys)
 }
 
@@ -512,6 +567,20 @@ export async function fetchQuotes(
   tickflowKey: string | null,
   stocks: { code: string | number }[],
 ): Promise<Record<string, Record<string, number>>> {
+  if (deps.market && stocks.length) {
+    const codes = stocks.map(s => normalizePortfolioCode(s.code) || normalizeCode(s.code))
+    const bars = await deps.market(codes, 2)
+    const quotes: Record<string, Record<string, number>> = {}
+    for (const code of codes) {
+      const row = bars[code]?.at(-1)
+      if (!row) continue
+      const prev = bars[code]?.at(-2)?.close
+      const quote = { close: row.close, last_price: row.close, volume: row.volume,
+        ...(prev ? { prev_close: prev, change_pct: (row.close / prev - 1) * 100 } : {}) }
+      quotes[normalizeTickFlowSymbol(code)] = quotes[code] = quote
+    }
+    return quotes
+  }
   if (!tickflowKey || stocks.length === 0) return {}
   try {
     const symbols = stocks.map((r) => {
@@ -660,7 +729,7 @@ export async function execMarketOverview(deps: ToolDeps): Promise<string> {
     .order('trade_date', { ascending: false })
     .limit(3)
 
-  if (!data || data.length === 0) return '暂无最新市场信号数据'
+  if (!data || data.length === 0) return (await execMarketOverviewFromBars(deps)) ?? '暂无最新市场信号数据'
 
   const merged: Record<string, unknown> = { ...data[0] }
   for (const row of data) {
@@ -705,6 +774,42 @@ export async function execMarketOverview(deps: ToolDeps): Promise<string> {
   ].filter(Boolean).join('\n')
 }
 
+const OVERVIEW_INDEXES: Array<{ code: string; name: string }> = [
+  { code: '000001.SH', name: '上证指数' }, { code: '399001.SZ', name: '深证成指' },
+  { code: '399006.SZ', name: '创业板指' }, { code: '000300.SH', name: '沪深300' },
+  { code: '000016.SH', name: '上证50' }, { code: '000905.SH', name: '中证500' },
+]
+
+/** market_signal_daily 无数据时，用行情库指数日线与全市场涨跌家数兜底，并写明缺失项。 */
+async function execMarketOverviewFromBars(deps: ToolDeps): Promise<string | null> {
+  if (!deps.market) return null
+  const bars = await deps.market(OVERVIEW_INDEXES.map(i => i.code), 21, true).catch(() => ({} as Record<string, KlineRow[]>))
+  const lines: string[] = []
+  const missing: string[] = []
+  let day = ''
+  for (const { code, name } of OVERVIEW_INDEXES) {
+    const rows = bars[code] ?? []
+    const last = rows[rows.length - 1]
+    const prev = rows[rows.length - 2]
+    if (!last || !prev || prev.close <= 0) { missing.push(name); continue }
+    if (last.date > day) day = last.date
+    const pct = (last.close / prev.close - 1) * 100
+    const avg20 = rows.slice(0, -1).reduce((s, r) => s + r.volume, 0) / Math.max(rows.length - 1, 1)
+    const ratio = avg20 > 0 ? last.volume / avg20 : 0
+    lines.push(`${name}：${last.close.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)，量比(对前${rows.length - 1}日均量) ${ratio.toFixed(2)}，日期 ${last.date}`)
+  }
+  const breadth = await deps.market.breadth?.().catch(() => null)
+  if (lines.length === 0 && !breadth) return null
+  const out = ['市场信号表暂无记录，以下直接取自行情库日线（非 regime 判定）：', day ? `数据日期：${day}` : '', ...lines]
+  if (breadth) {
+    out.push(`市场广度(${breadth.date}，样本${breadth.total}只)：上涨 ${breadth.up} / 下跌 ${breadth.down} / 平 ${breadth.flat}；涨超5% ${breadth.up5} 只，跌超5% ${breadth.down5} 只`)
+  } else {
+    out.push('市场广度：行情库暂无足量个股日线，涨跌家数缺失，不要据此推断全市场广度。')
+  }
+  if (missing.length) out.push(`缺失指数：${missing.join('、')}`)
+  return out.filter(Boolean).join('\n')
+}
+
 type MarketIndexKey = 'sse' | 'csi300' | 'szse' | 'chinext'
 
 const MARKET_INDEXES: Record<MarketIndexKey, { code: string; name: string }> = {
@@ -722,12 +827,14 @@ export async function execMarketHistory(
   index: MarketIndexKey = 'sse',
 ): Promise<string> {
   const key = await fetchTickFlowKey(deps, userId)
-  if (!key) return '无法回看大盘历史K线：请先在设置页配置 TickFlow API Key。'
+  if (!key && !deps.market) return '无法回看大盘历史K线：请先在设置页配置 TickFlow API Key。'
   const requestedDays = Math.min(Math.max(Math.trunc(days) || 100, 1), 250)
   const fetchDays = Math.max(requestedDays, 20)
   const target = MARKET_INDEXES[index] || MARKET_INDEXES.sse
-  const rows = await fetchKlineViaTickFlow(deps, target.code, key, fetchDays)
-  if (rows.length === 0) return `无法获取 ${target.name} 过去 ${requestedDays} 个交易日K线。请检查 TickFlow 数据权限或稍后重试。`
+  const rows = deps.market
+    ? (await deps.market([target.code], fetchDays, true))[target.code] ?? []
+    : await fetchKlineViaTickFlow(deps, target.code, key!, fetchDays)
+  if (rows.length === 0) return `无法获取 ${target.name} 过去 ${requestedDays} 个交易日K线。`
   const digest = buildMarketHistoryDigest(target.name, rows.slice(-requestedDays))
   const result = await deps.generateText({
     model: model as Parameters<typeof GenerateTextFn>[0]['model'],
@@ -816,7 +923,13 @@ const NEWS_SENTIMENT_LABEL: Record<NewsSentiment, string> = {
   unknown: '中性',
 }
 
-export async function execQueryRecommendations(deps: ToolDeps, limit: number): Promise<string> {
+export async function execQueryRecommendations(deps: ToolDeps, limit: number, market: ScreenMarket = 'cn'): Promise<string> {
+  // 个人站有本地收盘筛选报告：直接按报告 + 行情库算，不依赖推荐表。
+  if (deps.patternReview) {
+    const review = await deps.patternReview(market).catch((): PatternReviewPayload | null => null)
+    if (review) return formatFunnelReviewDigest(market, review, limit)
+    return `${market === 'cn' ? 'A股' : '美股'}收盘筛选报告暂不可用，无法复盘。`
+  }
   const [recommendations, signals] = await Promise.all([
     fetchRecommendationReviewRows(deps, limit),
     fetchSignalPendingReviewRows(deps, limit),
@@ -1364,6 +1477,7 @@ export interface ScreenResult {
   date: string
   stocks: ScreenStockItem[]
   meta: { ai_count: number }
+  market?: ScreenMarket
   strategy_policy?: ScreenStrategyPolicy | null
   /** 读不到的原因（如会员专属）；只在结果为空且原因明确时出现。 */
   notice?: string
@@ -1381,18 +1495,56 @@ export const SCREEN_RESULT_OUTPUT_SCHEMA = z.object({
     entry_type: z.string().nullable(),
   })),
   meta: z.object({ ai_count: z.number() }),
+  market: z.enum(['cn', 'us']).optional(),
   strategy_policy: STRATEGY_POLICY_OUTPUT_SCHEMA.nullable().optional(),
   notice: z.string().optional(),
 })
 
-export async function execScreenStocks(deps: ToolDeps): Promise<ScreenResult> {
-  const { data } = await deps.supabase
+/** 把本地筛选报告映射成读盘室卡片需要的形状；报告校验不通过时返回 null。 */
+export function screenResultFromReport(market: ScreenMarket, report: ScreenReportPayload | null): ScreenResult | null {
+  if (!report || report.market !== market) return null
+  const rows = Array.isArray(report.top_candidates) ? report.top_candidates : []
+  return {
+    market,
+    date: String(report.fetch_stats?.as_of ?? ''),
+    stocks: rows
+      .map((row): ScreenStockItem | null => {
+        const code = String(row.symbol ?? '').trim()
+        if (!code) return null
+        const triggers = Array.isArray(row.triggers) ? row.triggers.filter(Boolean) : []
+        const rawTriggers = Array.isArray(row.raw_triggers) ? row.raw_triggers.filter(Boolean) : []
+        return {
+          code,
+          name: String(row.name ?? code),
+          funnel_score: typeof (row.priority_score ?? row.score) === 'number' ? Number(row.priority_score ?? row.score) : null,
+          change_pct: null,
+          candidate_lane: rawTriggers[0] ?? null,
+          candidate_label: triggers[0] ?? null,
+          entry_type: row.entry_quality_tag ?? null,
+        }
+      })
+      .filter((row): row is ScreenStockItem => row !== null),
+    meta: { ai_count: rows.length },
+  }
+}
+
+export async function execScreenStocks(deps: ToolDeps, market: ScreenMarket = 'us'): Promise<ScreenResult> {
+  if (deps.screenReport) {
+    const report = await deps.screenReport(market).catch((): ScreenReportPayload | null => null)
+    const mapped = screenResultFromReport(market, report)
+    if (mapped) return mapped
+    return { market, date: '', stocks: [], meta: { ai_count: 0 }, notice: `${market === 'cn' ? 'A股' : '美股'}收盘筛选报告暂不可用。` }
+  }
+
+  // 公共 Worker 仍读推荐表：这里把 error 透出去，不能再把「表没了」演成「今天没票」。
+  const { data, error } = await deps.supabase
     .from('recommendation_tracking')
     .select('code, name, recommend_date, funnel_score, change_pct, is_ai_recommended, candidate_lane, entry_type')
     .eq('is_ai_recommended', true)
     .order('recommend_date', { ascending: false })
     .limit(30)
 
+  if (error) return { date: '', stocks: [], meta: { ai_count: 0 }, notice: `漏斗选股结果读取失败：${error.message}` }
   if (!data || data.length === 0) {
     const notice = deps.isPlanetMember === false ? membershipRequiredText('漏斗选股结果') : undefined
     return { date: '', stocks: [], meta: { ai_count: 0 }, ...(notice ? { notice } : {}) }
@@ -1510,7 +1662,7 @@ export async function execAnalyzeStock(
   deps: ToolDeps, userId: string, _config: LLMToolConfig, model: unknown, code: string, name: string | null,
 ): Promise<AnalyzeStockResult> {
   const keys = await fetchUserDataKeys(deps, userId)
-  if (!isCnSymbol(code) && !keys.tickflow) {
+  if (!deps.market && !isCnSymbol(code) && !keys.tickflow) {
     return buildAnalyzeError(code, name, `无法获取 ${code} ${name || ''} 的K线数据。美股/港股诊断需要先在设置页配置 TickFlow API Key，并使用标准代码（如 AAPL.US / 00700.HK）。`)
   }
   const [klineResult, valueSnapshot] = await Promise.all([
@@ -1519,6 +1671,7 @@ export async function execAnalyzeStock(
   ])
   const { rows: kline, quality } = klineResult
   if (kline.length === 0) {
+    if (deps.market) return buildAnalyzeError(code, name, `行情库缺少 ${code} 的有效日线。`)
     return buildAnalyzeError(code, name, `无法获取 ${code} ${name || ''} 的K线数据。美股/港股请使用 TickFlow 标准代码（如 AAPL.US / 00700.HK）。推荐购买 TickFlow 获取实时行情：https://tickflow.org/auth/register?ref=5N4NKTCPL4`)
   }
 
@@ -1769,6 +1922,7 @@ function formatStrategyPolicyDigest(policy: ScreenStrategyPolicy | null): string
 }
 
 export async function execIntradayAnalysis(deps: ToolDeps, userId: string, code: string): Promise<string> {
+  if (deps.market) return '行情库仅提供日线，无法进行分钟线分析。'
   const apiKey = await fetchTickFlowKey(deps, userId)
   if (!apiKey) return '未配置 TickFlow API Key，无法获取分钟线数据。请在设置中配置。'
   const symbol = normalizeTickFlowSymbol(code)

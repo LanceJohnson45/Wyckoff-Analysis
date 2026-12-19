@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { useNavigate, useSearchParams } from 'react-router'
 import { Loader2, Play } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
-import { loadLLMConfig, loadLLMConfigCandidates } from '@/lib/chat-agent'
+import { loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-stream'
 import { clearStreamFlush, scheduleStreamFlush } from '@/lib/stream-render'
 import { MarkdownContent } from '@/components/markdown'
@@ -13,9 +13,9 @@ import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchC
 import { usePreferences } from '@/lib/preferences'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { detectWyckoffAnnotations } from '@/lib/wyckoff-detect'
-import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, fetchValueSnapshotWithFetch, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
 import type { AnalysisContextPack, KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
-import { fetchKlineWithQuality, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchKlineWithQuality, fetchValueSnapshot, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
 import { buildValuePrompt, sourceLabel, valueTraceMeta } from '@wyckoff/shared'
@@ -55,7 +55,7 @@ export function AnalysisPage() {
   const disabled = runner.loading || !search.symbol.trim() || prerequisites.checkingConfig || !prerequisites.hasModelConfig || !prerequisites.hasDataSource
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden px-6 py-5">
+    <div className="flex min-h-full min-w-0 flex-col p-3 [overflow-wrap:anywhere] sm:h-full sm:min-h-0 sm:overflow-hidden sm:px-6 sm:py-5">
       <div className="shrink-0 border-b border-border/70 pb-4">
         <h1 className="mb-4 text-xl font-semibold">{t('analysis.title')}</h1>
         <MissingConfigBanner prerequisites={prerequisites} />
@@ -115,16 +115,17 @@ interface Prerequisites {
 function usePrerequisites(userId: string | undefined): Prerequisites {
   const [checkingConfig, setCheckingConfig] = useState(true)
   const [hasModelConfig, setHasModelConfig] = useState(false)
-  const [hasDataKeys, setHasDataKeys] = useState(false)
+  const [hasDataKeys, setHasDataKeys] = useState(databaseMarket)
 
   useEffect(() => {
     if (!userId) return
     setCheckingConfig(true)
-    void Promise.all([loadLLMConfig(userId), getUserDataKeys(userId)])
-      .then(([config, dataKeys]) => {
-        setHasModelConfig(Boolean(config?.api_key && config.model))
-        setHasDataKeys(Boolean(dataKeys.tickflow || dataKeys.tushare))
+    void Promise.all([loadLLMConfigCandidates(userId, 'analysis'), getUserDataKeys(userId)])
+      .then(([configs, dataKeys]) => {
+        setHasModelConfig(configs.length > 0)
+        setHasDataKeys(databaseMarket || Boolean(dataKeys.tickflow || dataKeys.tushare))
       })
+      .catch(() => setHasModelConfig(false))
       .finally(() => setCheckingConfig(false))
   }, [userId])
 
@@ -172,14 +173,14 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
     if (!resolved) { setError(t('analysis.invalidStockCode')); setStep(null); return }
     const abort = startAnalysisRequest(abortRef, search, resolved, setError, setLoading, setResult, setStreamingReport, setEarlyKline, setModelStatus)
     try {
-      const [configs, dataKeys] = await Promise.all([loadLLMConfigCandidates(userId), getUserDataKeys(userId)])
+      const [configs, dataKeys] = await Promise.all([loadLLMConfigCandidates(userId, 'analysis'), getUserDataKeys(userId)])
       const config = configs[0]
-      setHasModelConfig(Boolean(config?.api_key && config?.model))
-      if (!config?.api_key || !config.model) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
+      setHasModelConfig(Boolean(config))
+      if (!config) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
       setStep('kline')
       const [klineData, valueSnapshot] = await Promise.all([
         fetchKlineWithQuality(resolved.code, dataKeys, userId),
-        fetchValueSnapshotWithFetch(globalThis.fetch, resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
+        fetchValueSnapshot(resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
       ])
       if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
       const name = resolved.stock?.name || resolved.code
@@ -249,7 +250,7 @@ function MissingConfigBanner({ prerequisites }: { prerequisites: Prerequisites }
         {!prerequisites.hasModelConfig && <li>{t('analysis.missingModel')}</li>}
         {!prerequisites.hasDataSource && <li>{t('analysis.missingDataSource')}</li>}
       </ul>
-      <button onClick={() => navigate('/settings')} className="rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800">
+      <button onClick={() => navigate(databaseMarket && !prerequisites.hasModelConfig ? '/settings#model' : '/settings')} className="rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-800">
         {t('analysis.goSettings')}
       </button>
     </div>
@@ -273,7 +274,7 @@ function SearchForm({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-[240px] flex-1 lg:max-w-3xl">
+        <div className="min-w-0 w-full sm:flex-1 lg:max-w-3xl">
           <StockSearchBox
             search={search}
             onSubmit={onAnalyze}
@@ -289,7 +290,7 @@ function SearchForm({
       </div>
       <p className="text-xs text-muted-foreground">
         {t('analysis.marketHint')}
-        <a href={TICKFLOW_PURCHASE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{t('common.tickflowLink')}</a>
+        {!databaseMarket && <a href={TICKFLOW_PURCHASE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{t('common.tickflowLink')}</a>}
       </p>
     </div>
   )
@@ -379,7 +380,7 @@ function KlineSection({ symbol, name, klineData, dataQuality, compact = false, o
 }
 
 function DataQualityBadge({ quality }: { quality: KlineDataQuality }) {
-  const source = quality.source === 'tickflow' ? 'TickFlow' : quality.source === 'tushare' ? 'Tushare' : quality.source === 'mixed' ? '多源' : '无来源'
+  const source = quality.source === 'postgresql' ? '数据库收盘日线' : quality.source === 'tickflow' ? 'TickFlow' : quality.source === 'tushare' ? 'Tushare' : quality.source === 'mixed' ? '多源' : '无来源'
   const coverage = quality.coverageStart && quality.coverageEnd ? `${quality.coverageStart} 至 ${quality.coverageEnd}` : '无覆盖区间'
   return (
     <span title={`来源：${source}；覆盖：${coverage}；最新交易日：${quality.latestTradingDate || '未知'}`} className={`rounded-full border px-2.5 py-1 text-xs ${quality.isComplete ? 'border-border text-muted-foreground' : 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}>
@@ -541,7 +542,7 @@ function buildKlinePayload(data: KlineRow[], quality: KlineDataQuality, contextP
   const ma50 = data.length >= 50 ? avg(data.slice(-50).map((d) => d.close)) : 0
 
   const summary = [
-    `日线数据摘要（前复权，共${data.length}根，按日期升序；来源=${quality.source}；最新交易日=${quality.latestTradingDate || '未知'}）：`,
+    `日线数据摘要（${quality.source === 'postgresql' ? '美股拆股复权，A 股前复权' : '前复权'}，共${data.length}根，按日期升序；来源=${quality.source}；最新交易日=${quality.latestTradingDate || '未知'}）：`,
     `最新收盘：${last.close.toFixed(2)}`,
     `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)}${ma50 ? ` MA50=${ma50.toFixed(2)}` : ''}`,
     `近20日最高：${Math.max(...prev20.map((d) => d.high)).toFixed(2)}`,
@@ -563,7 +564,7 @@ function buildKlinePayload(data: KlineRow[], quality: KlineDataQuality, contextP
 export const ANALYSIS_SYSTEM_PROMPT = `你是威科夫分析大师，主框架是量价与威科夫阶段判断。若用户提供价值面摘要，只把它作为质量、风险和仓位置信度校准：技术面负责时机，价值面负责是否值得提高/降低结论置信度。不要用基本面替代 K 线事实，也不要因为单个指标给出过度确定结论。
 
 【核心质量要求】
-- 必须在报告中说明数据来源（如 TickFlow / Tushare）、给出明确结论的置信度理由（如“置信度：80%，理由是...”），并提供明确的Plan B/策略失效位与风险提示。
+- 必须在报告中说明数据来源（${databaseMarket ? 'PostgreSQL 收盘日线' : '如 TickFlow / Tushare'}）、给出明确结论的置信度理由（如“置信度：80%，理由是...”），并提供明确的Plan B/策略失效位与风险提示。
 - 严禁在结论中使用“必然”、“保证”、“无风险”、“稳赚”、“稳赢”、“包赚”等夸大或确定性的承诺词语。
 
 输出结构：

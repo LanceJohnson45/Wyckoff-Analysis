@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 
 def fetch_index_hist(code: str, start: str | date, end: str | date) -> pd.DataFrame:
+    from integrations import market_pg
+
+    if market_pg.enabled():
+        return market_pg.history(code, start, end, index=True)
     start_s = start.strftime("%Y%m%d") if isinstance(start, date) else str(start).replace("-", "")
     end_s = end.strftime("%Y%m%d") if isinstance(end, date) else str(end).replace("-", "")
     attempts = max(int(os.getenv("INDEX_DATA_MAX_RETRIES", "3")), 1)

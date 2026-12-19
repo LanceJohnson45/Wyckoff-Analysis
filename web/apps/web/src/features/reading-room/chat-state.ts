@@ -411,11 +411,12 @@ export function useMessageQueue(
 
 export function useAutoScroll(
   ref: RefObject<HTMLDivElement | null>,
-  messages: UIMessage[],
+  messages: UIMessage[] | null,
   loading: boolean,
   queuedCount: number,
 ) {
   useEffect(() => {
+    if (!messages || (!messages.length && !loading && !queuedCount)) return
     ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: 'smooth' })
   }, [messages, loading, queuedCount, ref])
 }

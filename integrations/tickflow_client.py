@@ -293,6 +293,10 @@ class TickFlowClient:
         json_body: dict[str, Any] | None = None,
         method: str = "GET",
     ) -> dict[str, Any]:
+        from integrations import market_pg
+
+        if market_pg.enabled():
+            raise RuntimeError("数据库行情模式禁用即时 TickFlow 请求")
         last_err: Exception | None = None
         url = f"{self.base_url}{path}"
         headers = {"x-api-key": self.api_key, **({"Content-Type": "application/json"} if json_body is not None else {})}

@@ -3,6 +3,7 @@ import {
   DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS,
   deepSeekThinkingBody,
   isOfficialDeepSeek,
+  patchGeminiRequestBody,
   resolveOfficialDeepSeekModel,
 } from '@wyckoff/shared'
 import type { LLMConfig } from './chat-agent'
@@ -33,6 +34,17 @@ export interface LLMStreamStatus {
   nextModel?: string
 }
 
+const reportSessions = new Map<string, string>()
+
+function reportSessionId(config: LLMConfig, userId?: string): string {
+  if (!userId) return crypto.randomUUID()
+  const key = JSON.stringify([userId, config.scene, config.provider, config.model, config.base_url])
+  const id = reportSessions.get(key) ?? crypto.randomUUID()
+  reportSessions.set(key, id)
+  return id
+}
+
+const DEFAULT_REPORT_MAX_OUTPUT_TOKENS = 16384
 const DEEPSEEK_MAX_SEGMENTS = 3
 const DEEPSEEK_CONTINUATION_PROMPT = '继续完成上一段回答，不要重复已经给出的内容。'
 
@@ -43,25 +55,33 @@ export async function streamLLMResponse(
 ): Promise<string> {
   const protocol = config.protocol ?? 'openai'
   const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
-  const maxSegments = officialDeepSeek && protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
-  const initialMaxTokens = Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+  const maxSegments = protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
+  const initialMaxTokens = officialDeepSeek
+    ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+    : opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS
   let requestMessages = [...messages]
   let result = ''
 
   for (let index = 0; index < maxSegments; index += 1) {
-    const maxTokens = officialDeepSeek
-      ? Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
-      : opts.maxTokens
+    const maxTokens = Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
     const request = buildStreamRequest(config, requestMessages, { ...opts, maxTokens }, protocol)
+    if (config.scene) {
+      const { supabase } = await import('./supabase')
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('请重新登录')
+      const reportId = reportSessionId(config, session.user?.id)
+      request.url = `/api/reports/${config.scene}`
+      request.headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, 'X-Report-ID': reportId }
+    }
     const segment = await fetchStreamSegment(request, protocol, opts)
     result += segment.text
     if (segment.finishReason !== 'length') {
       if (officialDeepSeek && !result.trim()) throw new Error('模型未返回正文')
       return result
     }
-    if (!officialDeepSeek) return result
     if (index + 1 >= maxSegments) {
-      throw new Error(`模型连续 ${maxSegments} 段达到输出上限，未能生成完整正文`)
+      if (officialDeepSeek) throw new Error(`模型连续 ${maxSegments} 段达到输出上限，未能生成完整正文`)
+      return result
     }
     requestMessages = segment.text
       ? appendTextContinuation(requestMessages, segment.text)
@@ -83,7 +103,8 @@ async function fetchStreamSegment(
   })
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
-    throw new Error(err.error?.message || `模型请求失败 (${response.status})`)
+    const message = typeof err.error === 'string' ? `${err.error} (${response.status})` : err.error?.message
+    throw new Error(message || `模型请求失败 (${response.status})`)
   }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('响应无可读流')
@@ -182,7 +203,7 @@ function buildStreamRequest(
   const reasoningLevel = config.reasoning_level || resolved.reasoningLevel || 'low'
   const maxTokens = officialDeepSeek
     ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
-    : opts.maxTokens ?? 4096
+    : opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS
   return {
     url: '/api/llm-proxy/chat/completions',
     headers: {
@@ -190,14 +211,14 @@ function buildStreamRequest(
       'Authorization': `Bearer ${config.api_key}`,
       'X-Target-URL': config.base_url,
     },
-    body: JSON.stringify({
+    body: String(patchGeminiRequestBody(`${config.base_url.replace(/\/+$/, '')}/chat/completions`, JSON.stringify({
       model: resolved.model,
       messages,
       ...(!officialDeepSeek ? { temperature: opts.temperature ?? 0.5 } : {}),
       ...(officialDeepSeek ? deepSeekThinkingBody(reasoningLevel) : {}),
       max_tokens: maxTokens,
       stream: true,
-    }),
+    }))),
   }
 }
 
@@ -221,7 +242,7 @@ function buildAnthropicRequest(
       messages: chatMessages,
       ...(system ? { system } : {}),
       temperature: opts.temperature ?? 0.5,
-      max_tokens: opts.maxTokens ?? 4096,
+      max_tokens: opts.maxTokens ?? DEFAULT_REPORT_MAX_OUTPUT_TOKENS,
       stream: true,
     }),
   }

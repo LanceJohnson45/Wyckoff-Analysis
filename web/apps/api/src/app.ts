@@ -7,6 +7,13 @@ import type { AgentRunMessage } from './services/agent-run'
 import { logUnhandledWorkerError } from './services/request-observability'
 
 export type Env = {
+  MODEL_FETCH?: typeof globalThis.fetch
+  MARKET?: import('@wyckoff/shared').DailyMarketReader
+  /** 个人站才有的本地收盘筛选报告读取器；公共 Worker 不注入，回退到推荐表。 */
+  SCREEN_REPORT?: (market: import('@wyckoff/shared').ScreenMarket) => Promise<import('@wyckoff/shared').ScreenReportPayload | null>
+  /** 个人站的复盘读数（报告 + 行情库）；公共 Worker 不注入。 */
+  PATTERN_REVIEW?: (market: import('@wyckoff/shared').ScreenMarket) => Promise<import('@wyckoff/shared').PatternReviewPayload | null>
+  OWNER_USER_ID?: string
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   SUPABASE_SERVICE_ROLE_KEY?: string

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CheckSquare, Loader2, Swords, XSquare } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
+import { Link } from 'react-router'
 import { usePreferences } from '@/lib/preferences'
 import { loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback } from '@/lib/llm-stream'
@@ -10,10 +11,10 @@ import { KlineChart } from '@/components/kline-chart'
 import { MultiStockChart, type ComparisonSeries } from '@/components/multi-stock-chart'
 import { UpgradeNotice } from '@/components/upgrade-notice'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
-import { TICKFLOW_PURCHASE, fetchValueSnapshotWithFetch, isSupportedKlineCode } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, isSupportedKlineCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
 import { formatSignedPercent } from '@/lib/format'
-import { fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, fetchValueSnapshot, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { saveAnalysisHistory } from '@/lib/local-history'
 import { resolveStockQuery } from '@/lib/market-search'
@@ -65,9 +66,10 @@ interface BattleHistoryPayload {
   }
 }
 
-const DEFAULT_INPUT = '中国平安\n贵州茅台\nAAPL\nNVDA\n腾讯'
+const DEFAULT_INPUT = databaseMarket ? '601318\n600519\nAAPL.US\nNVDA.US' : '中国平安\n贵州茅台\nAAPL\nNVDA\n腾讯'
 
 export function StockBattlePage() {
+  const { t } = usePreferences()
   const user = useAuthStore((s) => s.user)
   const [input, setInput] = useState(DEFAULT_INPUT)
   const battle = useBattleRunner()
@@ -75,10 +77,12 @@ export function StockBattlePage() {
   useBattleHistory(user?.id, input, battle.stocks, battle.selectedCodes, battle.mode, battle.overlayLimit, battle.report, battle.benchmark, battle.model)
 
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-5 p-6">
+    <div className="mx-auto flex min-w-0 max-w-7xl flex-col gap-5 p-3 [overflow-wrap:anywhere] sm:p-6">
       <BattleHeader />
       <BattleInput input={input} loading={battle.loading} onChange={setInput} onSubmit={() => battle.run(input)} />
-      {battle.error && <UpgradeNotice message={battle.error} />}
+      {battle.error === 'missing-model' ? (
+        <Link className="text-sm text-primary underline" to="/settings#model">{t('battle.missingModel')}</Link>
+      ) : battle.error && <UpgradeNotice message={battle.error} />}
       {battle.stocks.length > 0 && (
         <>
           <BattleControls battle={battle} />
@@ -116,13 +120,13 @@ function useBattleRunner() {
     streamBuf.current = ''
     setLoading(true); setError(''); setStocks([]); setBenchmark([]); setSelectedCodes([]); setReport(''); setModel('unknown')
     try {
-      const [configs, keys, targets] = await Promise.all([loadLLMConfigCandidates(user.id), getUserDataKeys(user.id), resolveTargets(input)])
-      if (configs.length === 0) throw new Error(t('battle.missingModel'))
+      const [configs, keys, targets] = await Promise.all([loadLLMConfigCandidates(user.id, 'battle'), getUserDataKeys(user.id), resolveTargets(input)])
+      if (configs.length === 0) return setError(databaseMarket ? 'missing-model' : t('battle.missingModel'))
       setModel(configs[0]?.model || 'unknown')
-      if (!keys.tickflow) throw new Error(upgradeMessage())
+      if (!databaseMarket && !keys.tickflow) throw new Error(upgradeMessage())
       const [fetched, bench] = await Promise.all([
         fetchBattleStocks(targets, keys),
-        fetchKlineViaTickFlow('399300', keys.tickflow).catch(() => [] as KlineRow[]),
+        (databaseMarket ? fetchDatabaseKline('000300.SH') : fetchKlineViaTickFlow('399300', keys.tickflow!)).catch(() => [] as KlineRow[]),
       ])
       if (abort.signal.aborted) return
       setStocks(fetched)
@@ -242,7 +246,7 @@ function BattleInput({ input, loading, onChange, onSubmit }: { input: string; lo
     <form onSubmit={submit} className="rounded-lg border border-border p-4">
       <label className="text-sm font-medium">{t('battle.inputLabel')}</label>
       <textarea value={input} onChange={(e) => onChange(e.target.value)} className="mt-2 min-h-36 w-full rounded-lg border border-border bg-background p-3 text-sm outline-none focus:ring-2 focus:ring-ring/20" />
-      <div className="mt-3 flex items-center justify-between gap-3">
+      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs text-muted-foreground">{t('battle.inputHint')}</p>
         <button disabled={loading || !input.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {loading ? <Loader2 size={16} className="animate-spin" /> : <Swords size={16} />}
@@ -426,8 +430,8 @@ function StrengthTable({ stocks }: { stocks: BattleStock[] }) {
   const { t } = usePreferences()
   const rows = [...stocks].sort((a, b) => b.stats.score - a.stats.score)
   return (
-    <section className="overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
+    <section className="overflow-x-auto rounded-lg border border-border">
+      <table className="w-full whitespace-nowrap text-sm">
         <thead className="bg-muted/40"><tr>{['#', t('common.code'), t('battle.score'), t('battle.valueColumn'), '20D', '60D', '120D', t('battle.drawdown')].map((h) => <th key={h} scope="col" className="px-3 py-2 text-left font-medium">{h}</th>)}</tr></thead>
         <tbody>{rows.map((stock, index) => <StrengthRow key={stock.code} stock={stock} rank={index + 1} />)}</tbody>
       </table>
@@ -524,10 +528,10 @@ async function fetchBattleStocks(targets: BattleTarget[], keys: { tickflow: stri
 }
 
 async function fetchOneBattleStock(target: BattleTarget, keys: { tickflow: string | null; tushare: string | null }): Promise<BattleStock | null> {
-  if (!keys.tickflow) return null
+  if (!databaseMarket && !keys.tickflow) return null
   const [data, valueSnapshot] = await Promise.all([
-    fetchKlineViaTickFlow(target.code, keys.tickflow),
-    fetchValueSnapshotWithFetch(globalThis.fetch, target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
+    databaseMarket ? fetchDatabaseKline(target.code) : fetchKlineViaTickFlow(target.code, keys.tickflow!),
+    fetchValueSnapshot(target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
   ])
   if (data.length === 0) return null
   return { ...target, data, stats: computeStrengthStats(data), valueSnapshot }
@@ -551,7 +555,7 @@ function periodReturn(data: KlineRow[], days: number): number {
 }
 
 async function callBattleLLM(configs: Parameters<typeof streamLLMResponseWithFallback>[0], stocks: BattleStock[], signal?: AbortSignal, onDelta?: (chunk: string) => void, onModel?: (model: string) => void): Promise<string> {
-  const result = await streamLLMResponseWithFallback(configs, buildBattleMessages(stocks), { temperature: 0.45, maxTokens: 3500, signal, onDelta, onStatus: (status) => onModel?.(status.nextModel || status.model) })
+  const result = await streamLLMResponseWithFallback(configs, buildBattleMessages(stocks), { temperature: 0.45, maxTokens: 16384, signal, onDelta, onStatus: (status) => onModel?.(status.nextModel || status.model) })
   if (!result) throw new Error('模型未返回结果，请重试')
   return result
 }

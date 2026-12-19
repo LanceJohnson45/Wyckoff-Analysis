@@ -1,0 +1,59 @@
+name: CN Tag Sync
+
+on:
+  # 日常由 VPS 上的 wyckoff-cn-tags.timer 跑（同一台机器写本机 PG，不用
+  # 走 GitHub 网络、也不用把写库凭据放进仓库 secret）。这里只留手动兜底：
+  # 换 VPS、或想从 CI 复盘时手动触发一次。
+  workflow_dispatch:
+
+concurrency:
+  group: cn-tag-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+      PG_ENABLED: ${{ secrets.PG_ENABLED }}
+      PG_HOST: ${{ secrets.PG_HOST }}
+      PG_PORT: ${{ secrets.PG_PORT }}
+      PG_DATABASE: ${{ secrets.PG_DATABASE }}
+      PG_USER: ${{ secrets.PG_USER }}
+      PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
+      PG_SSLMODE: ${{ secrets.PG_SSLMODE }}
+      PG_DSN: ${{ secrets.PG_DSN }}
+      CN_TAG_BUDGET_SECONDS: "600"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "psycopg[binary]>=3.2.0" requests
+
+      - name: Sync industry and board tags
+        shell: bash
+        run: |
+          set -o pipefail
+          python -u scripts/cn_tag_sync.py --budget-seconds "$CN_TAG_BUDGET_SECONDS" 2>&1 | tee cn_tag_sync.log
+
+      - name: Upload sync log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cn-tag-sync-${{ github.run_number }}
+          path: cn_tag_sync.log
+          retention-days: 14
+          if-no-files-found: warn

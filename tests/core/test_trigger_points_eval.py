@@ -271,7 +271,7 @@ def _paired(level: float, n: int = 60, amp: float = 0.1) -> list[float]:
     两条臂若共用同一份抖动，配对差是常数、tstat 返回 None、beats_production 退化成
     None —— 测不到闸门。这里让相位跟 level 走，两条臂的抖动就不同步。
     """
-    phase = int(abs(level) * 1000) % 5 + 1
+    phase = int(abs(level) * 1000) % 6 + 1
     return [level + ((i * phase) % 7 - 3) * amp for i in range(n)]
 
 
@@ -286,6 +286,7 @@ def test_arm_below_cost_does_not_beat_production() -> None:
     """t 值再高，幅度小于往返成本 0.202% 也不算赢。"""
     tiny = summarize_arm("flat", 10, _paired(0.05, amp=0.001), prod=_paired(0.0, amp=0.001))
     assert tiny.vs_prod is not None and tiny.vs_prod < ROUND_TRIP_COST_PCT
+    assert tiny.vs_prod_t is not None and tiny.vs_prod_t > 2.0
     assert tiny.beats_production is False
 
 

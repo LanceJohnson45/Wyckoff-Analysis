@@ -64,6 +64,10 @@ class _RateLimitedPro:
 
 def get_pro():
     """返回限流版 Tushare Pro API 实例；若未配置 token 则返回 None。"""
+    from integrations import market_pg
+
+    if market_pg.enabled():
+        return None
     token = _runtime_token.get() or os.getenv("TUSHARE_TOKEN", "").strip()
 
     if not token:

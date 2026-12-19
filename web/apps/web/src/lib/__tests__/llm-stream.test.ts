@@ -18,11 +18,41 @@ function fetchCall(): [string, RequestInit] {
   return mock.mock.calls[0] as [string, RequestInit]
 }
 
+const auth = vi.hoisted(() => ({ userId: 'owner-1' }))
+
 afterEach(() => {
+  auth.userId = 'owner-1'
   vi.unstubAllGlobals()
 })
 
+vi.mock('../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'owner', user: { id: auth.userId } } } }) } } }))
+
 describe('streamLLMResponse', () => {
+  it('sends personal reports to the same origin with session authorization only', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}', 'data: [DONE]', ''])))
+    const config: LLMConfig = { scene: 'battle', api_key: '', model: 'compare', base_url: 'https://models.example.org/v1' }
+    expect(await streamLLMResponse(config, [{ role: 'user', content: 'hi' }])).toBe('ok')
+    const [url, init] = fetchCall()
+    expect(url).toBe('/api/reports/battle')
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer owner', 'X-Report-ID': expect.any(String) })
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: 'compare', stream: true })
+  })
+
+  it('reuses report cache sessions and isolates users, scenes, models and gateways', async () => {
+    const send = vi.fn<typeof fetch>().mockImplementation(async () => sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}', '']))
+    vi.stubGlobal('fetch', send)
+    const config: LLMConfig = { scene: 'analysis', provider: 'openai', api_key: '', model: 'gemini-4-argon', base_url: 'https://opencode.ai/inference/go/openai/v1' }
+    const call = (choice = config, content = '证据') => streamLLMResponse(choice, [{ role: 'user', content }])
+    await call(); await call(config, '新证据')
+    await call({ ...config, scene: 'battle' }); await call({ ...config, model: 'other' })
+    await call({ ...config, base_url: 'https://models.example.org/v1' }); await call({ ...config, provider: 'gemini' })
+    auth.userId = 'owner-2'; await call()
+    const ids = send.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-Report-ID'))
+    expect(ids[0]).toBe(ids[1])
+    expect(new Set([ids[0], ...ids.slice(2)]).size).toBe(6)
+    expect(JSON.parse(String(send.mock.calls[1]?.[1]?.body)).messages).toEqual([{ role: 'user', content: '新证据' }])
+    expect(ids.every(id => id && !id.includes('owner-'))).toBe(true)
+  })
   it('streams OpenAI-compatible chat completions', async () => {
     const config: LLMConfig = {
       api_key: 'openai-key',
@@ -110,27 +140,53 @@ describe('streamLLMResponse', () => {
     expect(secondBody.messages.at(-1)).toEqual(expect.objectContaining({ role: 'user' }))
   })
 
-  it('returns partial text on length for non-DeepSeek-compatible models', async () => {
+  it('continues on length for OpenAI-compatible models with higher token budget', async () => {
     const config: LLMConfig = {
-      api_key: 'openai-key', model: 'gpt-test', base_url: 'https://api.openai.com/v1', protocol: 'openai',
+      api_key: 'openai-key', model: 'gemini-4-neon', base_url: 'https://api.openai.com/v1', protocol: 'openai',
     }
-    const fetchMock = vi.fn().mockResolvedValue(sseResponse([
-      'data: {"choices":[{"delta":{"content":"已有正文"}}]}',
-      'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
-    ]))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"content":"已有正文"}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+      ]))
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"content":"，后续补全"},"finish_reason":"stop"}]}',
+      ]))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(streamLLMResponse(config, [{ role: 'user', content: '分析' }])).resolves.toBe('已有正文')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await expect(streamLLMResponse(config, [{ role: 'user', content: '分析' }])).resolves.toBe('已有正文，后续补全')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))
+    expect(firstBody.max_tokens).toBe(16384)
+    expect(secondBody.max_tokens).toBe(32768)
   })
 
+  it.each(['https://generativelanguage.googleapis.com/v1beta/openai', 'https://opencode.ai/inference/go/openai/v1'])(
+    'tunes only a Google direct report at %s', async base_url => {
+      const config: LLMConfig = { provider: 'gemini', api_key: 'placeholder', model: 'gemini-3.8-flash', base_url }
+      const fetchMock = vi.fn().mockResolvedValue(sseResponse(['data: {"choices":[{"delta":{"content":"完整正文"},"finish_reason":"stop"}]}']))
+      vi.stubGlobal('fetch', fetchMock)
+      const messages = [{ role: 'user' as const, content: '保留完整K线' }]
+      await expect(streamLLMResponse(config, messages, { maxTokens: 4000 })).resolves.toBe('完整正文')
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+      expect(body.messages).toEqual(messages)
+      expect(body.max_tokens).toBe(4000)
+      if (base_url.includes('googleapis.com')) {
+        expect(body).toMatchObject({ reasoning_effort: 'low', stream_options: { include_usage: true } })
+      } else {
+        expect(body).not.toHaveProperty('reasoning_effort')
+        expect(body).not.toHaveProperty('stream_options')
+      }
+    },
+  )
   it('does not inject official fields into a DeepSeek-named proxy model', async () => {
     const config: LLMConfig = {
       provider: 'deepseek', api_key: 'proxy-key', model: 'deepseek-v4-flash',
       base_url: 'https://ark.cn-beijing.volces.com/api/v3', protocol: 'openai',
     }
     const fetchMock = vi.fn().mockResolvedValue(sseResponse([
-      'data: {"choices":[{"delta":{"content":"代理正文"},"finish_reason":"length"}]}',
+      'data: {"choices":[{"delta":{"content":"代理正文"},"finish_reason":"stop"}]}',
     ]))
     vi.stubGlobal('fetch', fetchMock)
 

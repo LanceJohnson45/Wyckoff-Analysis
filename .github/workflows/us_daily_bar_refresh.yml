@@ -1,0 +1,19 @@
+name: US Daily Bar Refresh
+
+on:
+  workflow_dispatch:
+    inputs:
+      end_date:
+        description: "Optional completed US trading day (YYYY-MM-DD)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/wyckoff_funnel_us.yml
+    with:
+      end_date: ${{ inputs.end_date }}
+    secrets: inherit

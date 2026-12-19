@@ -98,7 +98,8 @@ export function createAgentLaneRoutes(overrides: Partial<AgentLaneDeps> = {}) {
     const config = (await deps.loadConfigs(supabase, auth.userId))[0]
     if (!config) return c.json({ error: '请先在设置页配置 LLM API Key' }, 400)
     const llm = toServiceLlm(config)
-    const credentials = { ...(await deps.loadCredentials(supabase, auth.userId)), ...toServiceCredentialsLlm(llm) }
+    const marketCredentials = c.env.MARKET ? {} : await deps.loadCredentials(supabase, auth.userId)
+    const credentials = { ...marketCredentials, ...toServiceCredentialsLlm(llm) }
 
     const payload = JSON.stringify({ id: body?.id, messages, llm, credentials })
     const startedAt = Date.now()

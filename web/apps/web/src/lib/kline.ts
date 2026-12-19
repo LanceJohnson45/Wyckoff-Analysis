@@ -1,21 +1,65 @@
-import { TICKFLOW_PURCHASE, buildKlineDataQuality, isCnSymbol, normalizeTickFlowSymbol, normalizeTushareCode } from '@wyckoff/shared'
-import type { KlineDataQuality, KlineRow } from '@wyckoff/shared'
+import { TICKFLOW_PURCHASE, buildKlineDataQuality, fetchValueSnapshotWithFetch, isCnSymbol, normalizeTickFlowSymbol, normalizeTushareCode } from '@wyckoff/shared'
+import type { KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
 
 import { formatTimestampDate } from './format'
 import { supabase } from './supabase'
 
 type Fetcher = typeof globalThis.fetch
 
+export const databaseMarket = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
+
+export async function fetchDatabaseKline(symbol: string, count = 320): Promise<KlineRow[]> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) throw new Error('请先登录')
+  const params = new URLSearchParams({ symbol, count: String(count) })
+  const response = await fetch(`/api/market/daily?${params}`, {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  })
+  if (response.status === 404) throw new Error(`${symbol} 缺少有效日线`)
+  if (!response.ok) throw new Error(`行情库查询失败 (${response.status})`)
+  return (await response.json()).data
+}
+
+/** 优先走私有 API 懒加载并缓存美股(SEC EDGAR)/A股(东财F10)基本面，非自建库模式回退直连。 */
+export async function fetchValueSnapshot(
+  code: string,
+  keys: { tickflow: string | null; tushare: string | null },
+): Promise<ValueSnapshot> {
+  if (databaseMarket) {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session) {
+      const params = new URLSearchParams({ symbol: code })
+      const resp = await fetch(`/api/market/fundamentals?${params}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (resp.ok) return (await resp.json()) as ValueSnapshot
+    }
+  }
+  return fetchValueSnapshotWithFetch(globalThis.fetch, code, keys)
+}
+
+function normalizeShareVolume(close: number, volume: number, amount: number): number {
+  if (close > 0 && volume > 0 && amount > 0) {
+    const ratio = (amount / volume) / close
+    if (ratio >= 30 && ratio <= 300) return volume * 100
+  }
+  return volume
+}
+
 function parseRowArray(rows: unknown[]): KlineRow[] {
   return (rows as Record<string, unknown>[])
-    .map((r) => ({
-      date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
-      open: Number(r.open || 0),
-      high: Number(r.high || 0),
-      low: Number(r.low || 0),
-      close: Number(r.close || 0),
-      volume: Number(r.volume || r.vol || 0),
-    }))
+    .map((r) => {
+      const close = Number(r.close || 0)
+      const volume = normalizeShareVolume(close, Number(r.volume || r.vol || 0), Number(r.amount || 0))
+      return {
+        date: String(r.date || r.trade_date || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
+        open: Number(r.open || 0),
+        high: Number(r.high || 0),
+        low: Number(r.low || 0),
+        close,
+        volume,
+      }
+    })
     .filter((d) => d.date && d.close > 0)
 }
 
@@ -23,16 +67,19 @@ function parseTickFlowTable(table: Record<string, unknown[]>): KlineRow[] {
   const timestamps = Array.isArray(table.timestamp) ? table.timestamp : []
   if (timestamps.length === 0) return []
   const open = table.open || [], high = table.high || [], low = table.low || []
-  const close = table.close || [], volume = table.volume || []
+  const close = table.close || [], volume = table.volume || [], amount = table.amount || []
   return timestamps
-    .map((ts, i) => ({
-      date: formatTimestampDate(ts),
-      open: Number(open[i] || 0),
-      high: Number(high[i] || 0),
-      low: Number(low[i] || 0),
-      close: Number(close[i] || 0),
-      volume: Number(volume[i] || 0),
-    }))
+    .map((ts, i) => {
+      const c = Number(close[i] || 0)
+      return {
+        date: formatTimestampDate(ts),
+        open: Number(open[i] || 0),
+        high: Number(high[i] || 0),
+        low: Number(low[i] || 0),
+        close: c,
+        volume: normalizeShareVolume(c, Number(volume[i] || 0), Number(amount[i] || 0)),
+      }
+    })
     .filter((d) => d.date && d.close > 0)
 }
 
@@ -121,7 +168,7 @@ export async function fetchKlineViaTushare(code: string, token: string, startDat
       date: dt.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
       open: Number(row[1] || 0) * ratio, high: Number(row[2] || 0) * ratio,
       low: Number(row[3] || 0) * ratio, close: Number(row[4] || 0) * ratio,
-      volume: Number(row[5] || 0),
+      volume: Number(row[5] || 0) * 100,
     }
   }).filter(d => d.date && d.close > 0)
 }
@@ -154,6 +201,7 @@ export async function fetchKlineViaTickFlow(code: string, apiKey: string): Promi
 
 
 export async function getUserDataKeys(userId: string): Promise<{ tickflow: string | null; tushare: string | null }> {
+  if (databaseMarket) return { tickflow: null, tushare: null }
   const { data } = await supabase
     .from('user_settings')
     .select('tickflow_api_key, tushare_token')
@@ -170,6 +218,10 @@ export async function fetchKlineWithQuality(
   keys: { tickflow: string | null; tushare: string | null },
   _userId: string,
 ): Promise<{ data: KlineRow[]; quality: KlineDataQuality }> {
+  if (databaseMarket) {
+    const data = await fetchDatabaseKline(code)
+    return { data, quality: buildKlineDataQuality('postgresql', 320, data) }
+  }
   const end = new Date(); end.setDate(end.getDate() - 1)
   const start = new Date(); start.setDate(start.getDate() - 500)
   const fmtCompact = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '')

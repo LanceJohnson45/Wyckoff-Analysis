@@ -40,7 +40,7 @@ export function ConversationSidebar({
     return <CollapsedConversationSidebar count={conversations.length} onToggle={onToggle} />
   }
   return (
-    <aside className="flex h-48 shrink-0 flex-col overflow-hidden rounded-2xl glass-panel lg:h-full lg:w-72 shadow-sm select-none">
+    <aside className="flex h-[min(22dvh,12rem)] shrink-0 flex-col overflow-hidden rounded-2xl glass-panel lg:h-full lg:w-72 shadow-sm select-none">
       <ConversationSidebarHeader count={conversations.length} onCreate={onCreate} onToggle={onToggle} />
       <ConversationList conversations={conversations} activeId={activeId} onSelect={onSelect} onRemove={onRemove} onRename={onRename} />
     </aside>

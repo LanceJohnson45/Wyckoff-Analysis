@@ -1,5 +1,5 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LogOut, Moon, Home, Github, Sun, Languages, PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react'
 import { APP_NAV_GROUPS } from '@/lib/app-nav'
 import { supabase } from '@/lib/supabase'
@@ -11,9 +11,13 @@ import { installPlanetMemberClarity } from '@/lib/product-analytics'
 import { usePlanetMembership } from '@/lib/planet-membership-gate'
 import { useSupabaseAuth } from '@/lib/auth-session'
 
-const navGroups = APP_NAV_GROUPS
+const personal = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
+const navGroups = APP_NAV_GROUPS.map(group => ({
+  ...group,
+  items: group.items.filter(item => item.to !== '/membership'),
+}))
 
-const externalLinks = [
+const externalLinks = personal ? [] : [
   { href: 'https://youngcan-wang.github.io/wyckoff-homepage/', icon: Home, labelKey: 'external.home' },
 ] satisfies { href: string; icon: LucideIcon; labelKey: TranslationKey }[]
 
@@ -167,9 +171,7 @@ function ExpandedSidebarFooter({ email, signedIn, onAccountAction }: { email: st
           {t(labelKey)}
         </a>
       ))}
-      <div className="px-3">
-        <GitHubStarBadge repo={GITHUB_REPO} />
-      </div>
+      {!personal && <div className="px-3"><GitHubStarBadge repo={GITHUB_REPO} /></div>}
       {email && <div className="mb-2 truncate px-3 text-[11px] text-muted-foreground">{email}</div>}
       <button
         onClick={onAccountAction}
@@ -199,23 +201,45 @@ export function AppLayout() {
     })
   }, [])
 
+  const sidebar = { email: user?.email || '', signedIn: Boolean(user), location, onAccountAction: handleLogout }
+  const [mobile, setMobile] = useState(() => !window.matchMedia('(min-width: 48rem)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 48rem)')
+    const update = () => setMobile(!media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   return (
     <div className="flex h-dvh overflow-hidden">
-      <AppSidebar
-        collapsed={sidebarCollapsed}
-        email={user?.email || ''}
-        signedIn={Boolean(user)}
-        location={location}
-        onAccountAction={handleLogout}
-        onToggle={toggleSidebar}
-      />
+      {!mobile && <AppSidebar {...sidebar} collapsed={sidebarCollapsed} onToggle={toggleSidebar} />}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {mobile && <MobileNavigation {...sidebar} />}
         {!hideMarketBar && <MarketBar />}
-        <main className="min-h-0 flex-1 overflow-auto bg-background">
+        <main key={location.pathname} className="min-h-0 flex-1 overflow-auto bg-background">
           <Outlet />
         </main>
       </div>
     </div>
+  )
+}
+
+function MobileNavigation(props: Omit<Parameters<typeof AppSidebar>[0], 'collapsed' | 'onToggle'>) {
+  const drawer = useRef<HTMLDialogElement>(null)
+  const { locale } = usePreferences()
+  const label = locale === 'zh-CN' ? '打开导航' : 'Open navigation'
+  useEffect(() => { drawer.current?.close() }, [props.location])
+  return (
+    <header className="flex shrink-0 items-center gap-2 border-b border-border bg-sidebar px-2">
+      <button type="button" className="grid size-11 place-items-center rounded-lg text-primary" aria-label={label}
+        aria-haspopup="dialog" onClick={() => drawer.current?.showModal()}>
+        <PanelLeftOpen size={21} />
+      </button>
+      <span className="font-bold text-primary">Wyckoff</span>
+      <dialog ref={drawer} aria-label={label} className="m-0 h-dvh max-h-none bg-sidebar p-0 text-foreground backdrop:bg-black/40"
+        onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
+        <AppSidebar {...props} collapsed={false} onToggle={() => drawer.current?.close()} />
+      </dialog>
+    </header>
   )
 }
 
@@ -276,7 +300,7 @@ function SidebarNavigation({ collapsed, location }: { collapsed: boolean; locati
     <nav className={`min-h-0 flex-1 overflow-y-auto pb-3 ${collapsed ? 'px-2 space-y-0.5' : 'px-3 space-y-3'}`}>
       {navGroups.map((group) => (
         <div key={group.titleKey} className={collapsed ? 'space-y-0.5' : 'space-y-1'}>
-          {!collapsed && <div className="px-3 pt-3 pb-1 text-[9px] font-extrabold text-muted-foreground/60 uppercase tracking-widest select-none">{t(group.titleKey)}</div>}
+          {!collapsed && <div className="px-3 pt-3 pb-1 text-[9px] font-extrabold text-muted-foreground/60 uppercase tracking-widest select-none">{personal && group.titleKey === 'nav.group.membership' ? t('nav.group.models') : t(group.titleKey)}</div>}
           {group.items.map((item) => <SidebarNavLink key={item.to} item={item} collapsed={collapsed} location={location} />)}
         </div>
       ))}

@@ -18,7 +18,8 @@ export function FibLegend({ view }: { view: FibChartView }) {
   return (
     <aside className="w-full shrink-0 overflow-auto rounded-xl border border-border bg-card p-3 lg:w-72">
       <h2 className="text-sm font-semibold">{t('fib.legend')}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">{title} · {view.tvSymbol}</p>
+      <p className="mt-1 break-words text-xs text-muted-foreground">{title} · {view.tvSymbol}</p>
+      <p className="mt-1 text-xs tabular-nums">{view.bars[0]?.date} – {view.bars.at(-1)?.date}</p>
       <p className="mt-2 text-xs leading-5 text-muted-foreground">
         {t('fib.swing', {
           lowDate: drawing.lowDate,

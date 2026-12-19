@@ -11,11 +11,9 @@ export function usePlanetMembership(userId: string | undefined) {
 }
 
 export function planetMembershipGateView(
-  membership: UseQueryResult<PlanetMembership>,
-  loadingView: ReactNode,
-  lockedView: ReactNode,
+  _membership: UseQueryResult<PlanetMembership>,
+  _loadingView: ReactNode,
+  _lockedView: ReactNode,
 ): ReactNode | null {
-  if (membership.isLoading) return loadingView
-  if (membership.data?.isActive !== true) return lockedView
   return null
 }

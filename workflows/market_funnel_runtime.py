@@ -40,6 +40,21 @@ class RuntimeConfig:
 
 
 MARKET_SPECS = {
+    "cn": MarketSpec(
+        key="cn",
+        label="A股",
+        universe="CN_A_Share",
+        # A 股不用静态池文件：标的从行情库当天的有效日线里取，避免文件与入库脱节。
+        symbol_file="cn.txt",
+        # 沪深300 作主基准（与生产 A 股漏斗的 MAIN_BENCH 口径一致），上证综指兜底。
+        benchmark_symbols=("000300.SH", "000001.SH"),
+        # 按成交额截断到 3200 只：A 股日均额 4000 万以上的一共三千出头，
+        # 再多既不改结果，又会把这台 3G 小机器撑爆。
+        default_max_symbols=3200,
+        # 报价层只挡真正的僵尸股；流动性由 L1 的 4000 万日均额负责。
+        default_min_quote_amount=10_000_000.0,
+        default_min_quote_price=2.0,
+    ),
     "hk": MarketSpec(
         key="hk",
         label="港股",

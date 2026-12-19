@@ -1,6 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchKlineViaTickFlow } from '../kline'
 
+describe('personal market data', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.doUnmock('../supabase')
+    vi.resetModules()
+  })
+
+  it('uses the owner session and never falls back to vendor keys on missing bars', async () => {
+    vi.stubEnv('VITE_MARKET_SOURCE', 'postgresql')
+    vi.resetModules()
+    vi.doMock('../supabase', () => ({ supabase: { auth: {
+      getSession: async () => ({ data: { session: { access_token: 'test-token' } } }),
+    } } }))
+    const request = vi.fn().mockResolvedValue(new Response(null, { status: 404 }))
+    vi.stubGlobal('fetch', request)
+    const { getUserDataKeys, fetchKlineWithQuality } = await import('../kline')
+    expect(await getUserDataKeys('owner')).toEqual({ tickflow: null, tushare: null })
+    await expect(fetchKlineWithQuality('600519', { tickflow: 'old', tushare: 'old' }, 'owner')).rejects.toThrow('缺少')
+    expect(request).toHaveBeenCalledExactlyOnceWith('/api/market/daily?symbol=600519&count=320', {
+      headers: { Authorization: 'Bearer test-token' },
+    })
+  })
+})
+
 describe('kline TickFlow parsing', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

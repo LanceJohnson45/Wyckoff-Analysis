@@ -57,7 +57,7 @@ portfolioRoutes.put('/', async (c) => {
   const error = await savePortfolio(supabase, auth.userId, body.data)
   if (error) return c.json({ error }, 500)
   const valuation = await refreshPortfolioTotalEquity(
-    { supabase, fetch: globalThis.fetch },
+    { supabase, fetch: globalThis.fetch, market: c.env.MARKET },
     auth.userId,
     {
       quoteEndpoint: `${(c.env.TICKFLOW_API_BASE || 'https://api.tickflow.org').replace(/\/$/, '')}/v1/quotes`,

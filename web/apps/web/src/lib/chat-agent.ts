@@ -6,9 +6,13 @@ import {
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
   type Provider,
+  type ModelScene,
 } from '@wyckoff/shared'
 
+type ReportScene = Exclude<ModelScene, 'chat'>
+
 export interface LLMConfig {
+  scene?: ReportScene
   provider?: string
   api_key: string
   model: string
@@ -223,12 +227,17 @@ function parseCustomProviders(raw: unknown): Record<string, Record<string, strin
   }
 }
 
-export async function loadLLMConfig(userId: string): Promise<LLMConfig | null> {
-  const configs = await loadLLMConfigCandidates(userId)
-  return configs[0] || null
-}
-
-export async function loadLLMConfigCandidates(userId: string): Promise<LLMConfig[]> {
+export async function loadLLMConfigCandidates(userId: string, scene: ReportScene): Promise<LLMConfig[]> {
+  if (import.meta.env.VITE_MARKET_SOURCE === 'postgresql') {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session || session.user.id !== userId) throw new Error('请重新登录')
+    const response = await fetch(`/api/chat/config?scene=${scene}`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+    if (!response.ok) throw new Error(`读取模型配置失败 (${response.status})`)
+    const config = await response.json()
+    return config.configured ? [{ ...config, scene, api_key: '' }] : []
+  }
   const { data } = await supabase
     .from('user_settings')
     .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')

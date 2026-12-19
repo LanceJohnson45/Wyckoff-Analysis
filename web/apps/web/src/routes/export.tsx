@@ -20,6 +20,8 @@ import {
   type ExportRow,
 } from '@/lib/export-data'
 
+import { databaseMarket, fetchDatabaseKline } from '@/lib/kline'
+
 type ExportMode = 'single' | 'batch'
 type PreviewMode = 'enhanced' | 'raw'
 type Translate = ReturnType<typeof usePreferences>['t']
@@ -52,7 +54,7 @@ export function ExportPage() {
   const state = useExportState(user?.id)
 
   return (
-    <div className="flex h-full flex-col p-6">
+    <div className="flex min-h-full flex-col p-3 sm:p-6">
       <h1 className="mb-5 text-xl font-semibold">{t('export.title')}</h1>
       <ExportControlPanel {...state.control} />
       <ExportError error={state.error} />
@@ -95,8 +97,8 @@ function useExportState(userId: string | undefined) {
   const previewRows = useMemo(() => selectColumns(activeRows.slice(0, 10), columnsFromSet(columnSet, columns)), [activeRows, columnSet, columns])
 
   async function handleExport() {
-    const apiKey = userId ? await getTickFlowKey(userId) : null
-    if (!apiKey) {
+    const apiKey = !databaseMarket && userId ? await getTickFlowKey(userId) : null
+    if (!databaseMarket && !apiKey) {
       setError(t('export.configureTickflow'))
       return
     }
@@ -111,7 +113,7 @@ function useExportState(userId: string | undefined) {
     }
     resetExportOutput(setError, setDatasets, setBatchResults, setActiveIndex, setSelectedColumns, setColumnFilter)
     setLoading(true)
-    const result = await collectExportDatasets(apiKey, validation.symbols, { days, endOffset, adjust })
+    const result = await collectExportDatasets(apiKey ?? '', validation.symbols, { days, endOffset, adjust })
     setDatasets(result.datasets)
     setBatchResults(result.batchResults)
     setError(result.datasets.length ? '' : t('export.failed'))
@@ -294,8 +296,8 @@ function AdjustSelect({ value, onChange }: { value: ExportAdjust; onChange: (val
       <label className="mb-1.5 block text-sm font-medium">{t('export.adjust')}</label>
       <select value={value} onChange={(e) => onChange(e.target.value as ExportAdjust)} className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
         <option value="qfq">{t('export.qfq')}</option>
-        <option value="hfq">{t('export.hfq')}</option>
-        <option value="">{t('export.noneAdjust')}</option>
+        {!databaseMarket && <option value="hfq">{t('export.hfq')}</option>}
+        {!databaseMarket && <option value="">{t('export.noneAdjust')}</option>}
       </select>
     </div>
   )
@@ -324,7 +326,7 @@ function DatasetPreviewPanel(props: {
   downloadZip: () => void
 }) {
   return (
-    <section className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border">
+    <section className="min-w-0 rounded-lg border border-border">
       <PreviewToolbar {...props} />
       <ColumnPicker {...props} />
       <PreviewTable rows={props.previewRows} />
@@ -393,13 +395,21 @@ function ColumnPicker(props: {
 
 async function fetchDataset(apiKey: string, symbol: string, days: number, endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
   const params = buildKlineParams(symbol, days, endOffset, adjust)
+  const rawRows = databaseMarket
+    ? (await fetchDatabaseKline(symbol, days + endOffset))
+      .filter(row => Date.parse(row.date) <= Number(params.get('end_time')))
+      .slice(-days).map(row => ({ ...row }))
+    : await fetchVendorRows(apiKey, params)
+  if (!rawRows.length) throw new Error('no data')
+  return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
+}
+
+async function fetchVendorRows(apiKey: string, params: URLSearchParams) {
   const resp = await fetch(`/api/llm-proxy/v1/klines?${params}`, {
     headers: { 'x-api-key': apiKey, 'X-Target-URL': 'https://api.tickflow.org' },
   })
   if (!resp.ok) throw new Error(`TickFlow ${resp.status}: ${(await resp.text()).slice(0, 180)}`)
-  const rawRows = parseTickFlowToRows(await resp.json())
-  if (!rawRows.length) throw new Error('no data')
-  return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
+  return parseTickFlowToRows(await resp.json())
 }
 
 function downloadCsv(rows: ExportRow[], fileName: string) {
@@ -497,7 +507,7 @@ function DatasetSelect({ datasets, activeIndex, onChange, label }: { datasets: E
 
 function BatchStatus({ rows, okText, failedText, rowsText }: { rows: BatchResult[]; okText: string; failedText: string; rowsText: string }) {
   return (
-    <div className="mb-4 overflow-hidden rounded-lg border border-border">
+    <div className="mb-4 overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
         <tbody>
           {rows.map((row) => (
@@ -517,7 +527,7 @@ function PreviewTable({ rows }: { rows: ExportRow[] }) {
   if (!rows.length) return <div className="p-6 text-sm text-muted-foreground">No preview</div>
   const headers = Object.keys(rows[0]!)
   return (
-    <div className="h-full overflow-auto">
+    <div className="max-h-[65dvh] overflow-auto">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-muted/80 backdrop-blur">
           <tr>{headers.map((key) => <th key={key} className="whitespace-nowrap px-3 py-2 text-left font-medium">{key}</th>)}</tr>

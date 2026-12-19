@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
+import { benchmarks } from '@wyckoff/shared'
+import { useMarketReport } from '@/lib/use-market-report'
 import { formatSignedPercent } from '@/lib/format'
 import { supabase } from '@/lib/supabase'
 import { usePreferences, type TranslationKey } from '@/lib/preferences'
@@ -94,6 +96,31 @@ async function fetchSignal(): Promise<MarketSignal | null> {
 }
 
 export function MarketBar() {
+  return import.meta.env.VITE_MARKET_SOURCE === 'postgresql' ? <BenchmarkBar /> : <SignalBar />
+}
+
+function BenchmarkBar() {
+  const { data, isError, refetch } = useMarketReport('benchmarks', benchmarks.parse)
+  const zh = usePreferences().locale === 'zh-CN'
+  if (isError) return <button className="p-2 text-xs" onClick={() => void refetch()}>{zh ? '基准行情读取失败，点击重试' : 'Benchmarks unavailable. Retry'}</button>
+  if (!data) return null
+  return (
+    <div className="flex shrink-0 gap-4 overflow-x-auto whitespace-nowrap border-b border-border px-3 py-2 text-xs tabular-nums sm:px-6">
+      {['SPY.US', 'QQQ.US', 'IWM.US'].map(symbol => {
+        const bars = data[symbol]
+        const last = bars?.at(-1)
+        const prior = bars?.at(-2)
+        return <span key={symbol} className="flex items-center gap-1.5">
+          <strong>{symbol.slice(0, -3)}</strong> {last?.close.toFixed(2) ?? '—'}
+          {last && prior && <span className={last.close >= prior.close ? 'text-up' : 'text-down'}>{formatSignedPercent((last.close / prior.close - 1) * 100)}</span>}
+          <span className="text-muted-foreground">{last?.date}</span>
+        </span>
+      })}
+    </div>
+  )
+}
+
+function SignalBar() {
   const { t } = usePreferences()
   const { data: signal } = useQuery({
     queryKey: ['market-signal'],

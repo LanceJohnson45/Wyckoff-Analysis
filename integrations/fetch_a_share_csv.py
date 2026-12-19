@@ -181,6 +181,26 @@ def resolve_trading_window(end_calendar_day: date, trading_days: int) -> Trading
     return TradingWindow(start_trade_date=start_trade, end_trade_date=end_trade)
 
 
+# 兼容 wxjer 采集脚本的旧名导出
+_trade_dates_cached = cached_trade_dates
+_resolve_trading_window = resolve_trading_window
+
+
+def _resolve_us_window(end_calendar_day: date, trading_days: int) -> TradingWindow:
+    if trading_days <= 0:
+        raise ValueError("trading_days must be > 0")
+    cur = end_calendar_day
+    while cur.weekday() >= 5:
+        cur -= timedelta(days=1)
+    end_trade = cur
+    days = [end_trade]
+    while len(days) < trading_days:
+        cur -= timedelta(days=1)
+        if cur.weekday() < 5:
+            days.append(cur)
+    return TradingWindow(start_trade_date=days[-1], end_trade_date=end_trade)
+
+
 def _read_stock_list_cache(cache_path: Path) -> list[dict[str, str]]:
     try:
         with open(cache_path, encoding="utf-8") as f:

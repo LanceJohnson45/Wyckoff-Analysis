@@ -56,8 +56,8 @@ export function ChatMessages(props: ChatMessagesProps) {
     <div className="min-h-0 flex-1 overflow-hidden">
       <div className="flex h-full w-full flex-col lg:flex-row">
         <ChatConversationSidebar props={props} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={props.scrollRef} className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div key={props.activeTab} ref={props.scrollRef} className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
             <ReadingRoomMainContent
               activeTab={props.activeTab}
               activeAssistantId={activeAssistantId}

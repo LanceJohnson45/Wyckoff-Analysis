@@ -107,7 +107,7 @@ def get_stock_hist(
     norm = normalize_hist_df(df)
     result_norm = _slice_df_by_date(norm, start_d, end_d)
     result = denormalize_hist_df(result_norm)
-    result.attrs["source"] = "realtime"
+    result.attrs["source"] = "postgresql" if df.attrs.get("source") == "postgresql" else "realtime"
     result.attrs["upstream_source"] = str(df.attrs.get("source", "") or "realtime")
     hints = _collect_tickflow_limit_hints(df)
     if hints:

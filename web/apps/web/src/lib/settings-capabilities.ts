@@ -68,7 +68,11 @@ const MARKET_DATA_CAPABILITY = {
 export function buildSettingsCapabilityRows(input: SettingsCapabilityInput): SettingsCapabilityRow[] {
   const providerMatchesSaved = input.providerMatchesSaved !== false
   return [
-    buildCredentialRow(
+    import.meta.env.VITE_MARKET_SOURCE === 'postgresql' ? buildCredentialRow({
+      ...MARKET_DATA_CAPABILITY, name: 'PostgreSQL', noteKey: 'settings.pgDaily',
+      badgeLabelKeys: ['settings.marketCn', 'settings.marketUs'],
+      capabilityLabelKeys: ['settings.capabilityDailyKline', 'settings.capabilityCrossMarket'],
+    }, true, true, true) : buildCredentialRow(
       MARKET_DATA_CAPABILITY,
       hasCredential(input.tickflow),
       hasCredential(input.savedTickflow),

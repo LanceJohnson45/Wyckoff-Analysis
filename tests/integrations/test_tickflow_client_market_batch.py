@@ -4,6 +4,8 @@ import pytest
 
 from integrations.tickflow_client import TickFlowClient
 
+pytestmark = pytest.mark.usefixtures("upstream_market")
+
 
 class FakeResponse:
     def __init__(self, status_code, text="", payload=None, headers=None):

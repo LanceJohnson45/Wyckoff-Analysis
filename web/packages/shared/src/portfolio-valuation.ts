@@ -10,6 +10,7 @@ export interface PortfolioEquityRefresh {
 }
 
 interface RefreshDeps {
+  market?: import('./chat-tools').DailyMarketReader
   supabase: SupabaseClient
   fetch: typeof globalThis.fetch
 }
@@ -59,10 +60,19 @@ async function valuePositions(
   positions: ValuationPosition[],
   options: RefreshOptions,
 ): Promise<number> {
-  const apiKey = await loadTickFlowKey(deps.supabase, userId)
-  if (!apiKey) throw new Error('未配置 TickFlow API Key')
-  const prices = await fetchPrices(deps.fetch, apiKey, positions, options.quoteEndpoint)
+  let prices: Record<string, number>
+  if (deps.market) {
+    const bars = await deps.market(positions.map(p => p.code), 1)
+    prices = Object.fromEntries(positions.map(p => [p.code, bars[p.code]?.[0]?.close ?? 0]))
+  } else {
+    const apiKey = await loadTickFlowKey(deps.supabase, userId)
+    if (!apiKey) throw new Error('未配置 TickFlow API Key')
+    prices = await fetchPrices(deps.fetch, apiKey, positions, options.quoteEndpoint)
+  }
   const currencies = new Set(positions.map((position) => portfolioCurrency(position.code)))
+  if (deps.market && [...currencies].some(c => c !== 'CNY' && !positive(options.cnyRates?.[c]))) {
+    throw new Error('缺少服务器配置的人民币换算汇率，已保留原估值')
+  }
   const rates = await loadCnyRates(deps.fetch, currencies, options.cnyRates)
   let positionsValue = 0
   const missing: string[] = []

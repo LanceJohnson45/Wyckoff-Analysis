@@ -1,0 +1,32 @@
+[Unit]
+Description=Wyckoff US close screen from read-only PostgreSQL
+After=docker.service
+
+[Service]
+Type=oneshot
+User=wyckoff-screen
+Group=wyckoff-screen
+WorkingDirectory=/opt/wyckoff-funnel/app
+StateDirectory=wyckoff-screen
+StateDirectoryMode=0750
+LoadCredentialEncrypted=wyckoff-market.dsn
+Environment=MARKET_FUNNEL_WRITE_DB=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=FEISHU_WEBHOOK_URL TICKFLOW_API_KEY TUSHARE_TOKEN
+ExecStart=/opt/wyckoff-funnel/.venv/bin/python -u -m workflows.market_funnel_pg
+TimeoutStartSec=20min
+MemoryMax=1100M
+CPUQuota=150%
+Nice=10
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=

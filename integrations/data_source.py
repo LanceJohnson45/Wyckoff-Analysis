@@ -54,6 +54,10 @@ def fetch_stock_hist(
     end: str | date,
     adjust: Literal["", "qfq", "hfq"] = "qfq",
 ) -> pd.DataFrame:
+    from integrations import market_pg
+
+    if market_pg.enabled():
+        return market_pg.history(symbol, start, end, adjust=adjust)
     ctx = StockHistFetchContext(
         symbol=str(symbol).strip(),
         start_s=integrations.data_source_format.hist_date_text(start),

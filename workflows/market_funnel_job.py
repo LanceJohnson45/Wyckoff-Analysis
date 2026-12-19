@@ -27,6 +27,8 @@ from core.wyckoff_engine import (
     layer3_sector_resonance,
     layer4_triggers,
 )
+from integrations import market_pg
+from integrations.market_tags import load_industry_map
 from integrations.tickflow_client import TickFlowClient
 from integrations.tickflow_notice import TICKFLOW_UPGRADE_URL
 from workflows.hk_risk_gate import apply_hk_risk_gate
@@ -184,9 +186,17 @@ def _latest_history_snapshot(df: pd.DataFrame | None) -> tuple[float | None, int
 # step3_entry_quality._liquidity_points 的阈值（1 / 3）按 A 股「亿元人民币」(1e8 CNY) 标定；
 # 将美股美元 (USD ≈ 7.2 CNY) 与港股港币 (HKD ≈ 0.92 CNY) 的成交额折算为等值亿元人民币。
 _CURRENCY_TO_CNY_YI: dict[str, float] = {
+    "cn": 1.0 / 1e8,
     "us": 7.2 / 1e8,
     "hk": 0.92 / 1e8,
 }
+
+
+def _market_currency_key(market: str, symbol: str) -> str:
+    if symbol.upper().endswith(".HK"):
+        return "hk"
+    key = str(market or "").strip().lower()
+    return key if key in _CURRENCY_TO_CNY_YI else "us"
 
 
 def _candidate_rows(
@@ -319,7 +329,7 @@ def _candidate_entry_metrics(
         ),
     )
     grade = str(sb.get("grade") or "none")
-    mkt_key = "hk" if market.lower() == "hk" or symbol.upper().endswith(".HK") else "us"
+    mkt_key = _market_currency_key(market, symbol)
     avg_amt = float(amts.tail(20).mean()) if not amts.empty else 0.0
     return {
         "support_level": round(compute_support_level(work, best_trig), 4),
@@ -340,6 +350,21 @@ def _candidate_entry_metrics(
         "springboard_evidence": sb.get("evidence") or {},
         "springboard_scored": True,
     }
+
+
+def _sector_map_for_market(runtime: RuntimeConfig, ranked: list[dict[str, Any]]) -> dict[str, str]:
+    """行情库只读，报价行没有行业字段；A 股靠月度维护的东财快照补上 L3 需要的行业。"""
+    from_quotes = _sector_map_from_ranked(ranked)
+    if runtime.spec.key != "cn":
+        return from_quotes
+    static = load_industry_map("cn")
+    if not static:
+        print("[market-funnel] 行业标签库为空，L3 行业共振退化为直通（跑一次 cn_tag_sync）")
+        return from_quotes
+    # 报价行自带的行业优先：快照是月度的，理论上不与当日冲突，但按当日数据算更稳。
+    merged = dict(static)
+    merged.update(from_quotes)
+    return merged
 
 
 def _sector_map_from_ranked(ranked: list[dict[str, Any]]) -> dict[str, str]:
@@ -419,7 +444,7 @@ def run_funnel_for_ranked(
     if runtime.spec.key == "hk":
         fetched_symbols, hk_risk_blocked = apply_hk_risk_gate(fetched_symbols, df_map)
     name_map = {str(item["symbol"]): str(item["name"]) for item in ranked}
-    sector_map = _sector_map_from_ranked(ranked)
+    sector_map = _sector_map_for_market(runtime, ranked)
     print(f"[market-funnel] {runtime.spec.label} 漏斗筛选 L1~L4 symbols={len(fetched_symbols)}")
     triggers, metrics = (
         _run_layers(
@@ -453,6 +478,17 @@ def run_funnel_for_ranked(
     return metrics, candidates
 
 
+def _market_universe(runtime: RuntimeConfig) -> list[str]:
+    """标的池：优先静态文件；A 股没有池文件，直接从行情库取当日的全部 6 位代码。"""
+    if runtime.symbol_path.is_file():
+        return load_market_symbols(runtime.symbol_path)
+    if runtime.spec.key == "cn" and market_pg.enabled():
+        from workflows.market_funnel_pg import cn_universe
+
+        return cn_universe()
+    raise FileNotFoundError(f"market symbol file not found: {runtime.symbol_path}")
+
+
 def run_market_funnel(
     market: str,
     *,
@@ -460,8 +496,7 @@ def run_market_funnel(
     client: TickFlowClient | None = None,
 ) -> dict[str, Any]:
     runtime = runtime_config_from_env(market, output)
-    tf = client or _require_tickflow_client()
-    universe_symbols = load_market_symbols(runtime.symbol_path)
+    universe_symbols = _market_universe(runtime)
     print(
         f"[market-funnel] start market={runtime.spec.key} universe={runtime.spec.universe} "
         f"symbols={len(universe_symbols)} max_symbols={runtime.max_symbols} "
@@ -469,7 +504,13 @@ def run_market_funnel(
         f"kline_batch={runtime.kline_batch_size} "
         f"symbol_file={runtime.symbol_path}"
     )
-    quotes, ranked, bench_df, bench_symbol, df_map, fetch_stats = fetch_market_inputs(tf, universe_symbols, runtime)
+    if client is None and market_pg.enabled():
+        from workflows.market_funnel_pg import fetch_pg_inputs
+
+        inputs = fetch_pg_inputs(universe_symbols, runtime)
+    else:
+        inputs = fetch_market_inputs(client or _require_tickflow_client(), universe_symbols, runtime)
+    quotes, ranked, bench_df, bench_symbol, df_map, fetch_stats = inputs
     symbols = [str(item["symbol"]) for item in ranked]
     report_path = market_funnel_report_path(runtime.output_path)
     metrics, candidates = run_funnel_for_ranked(ranked, df_map, runtime, bench_df, bench_symbol)

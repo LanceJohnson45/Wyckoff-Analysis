@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agents.tool_context import ToolContext, ensure_tushare_token, get_credential
+from integrations import market_pg
 from utils.safe import safe_float
 from utils.trading_clock import cn_today
 
@@ -49,6 +50,8 @@ def get_market_overview(
     try:
         errors: list[str] = []
         requested = _normalize_trade_date(trade_date)
+        if market_pg.enabled():
+            return _pg_overview(requested, include_breadth)
         tushare_result = _fetch_tushare_overview(tool_context, errors, requested, include_breadth or bool(requested))
         if tushare_result:
             return tushare_result
@@ -67,6 +70,39 @@ def get_market_overview(
     except Exception as e:
         logger.exception("get_market_overview error")
         return {"error": str(e)}
+
+
+def _pg_overview(requested: str, include_breadth: bool) -> dict:
+    end = datetime.strptime(requested, "%Y%m%d").date() if requested else cn_today()
+    codes = {market_pg.cache_key(s, index=True): s for s in (*MARKET_OVERVIEW_INDICES, "000300.SH")}
+    with market_pg.snapshot() as conn:
+        frames = market_pg.histories(conn, list(codes), end - timedelta(days=14), end, 2)
+    day = str(end) if requested else max((df.date.iloc[-1] for df in frames.values()), default="")
+    indices = {}
+    for key, frame in frames.items():
+        row = frame.iloc[-1]
+        if row.date != day:
+            continue
+        code = codes[key]
+        indices[MARKET_OVERVIEW_INDICES.get(code, "沪深300")] = {
+            "ts_code": code,
+            "trade_date": day.replace("-", ""),
+            "close": json_float(row.close),
+            "pct_chg": json_float(row.pct_chg),
+            "vol": json_float(row.volume),
+            "amount": json_float(row.amount),
+        }
+    if not indices:
+        return {"error": f"行情库缺少指数截面，查询截止 {end}"}
+    result = {
+        "indices": indices,
+        "source": "postgresql",
+        "trade_date": day.replace("-", ""),
+        "requested_date": requested,
+    }
+    if include_breadth:
+        result["breadth"] = {"error": "行情库未提供全市场宽度"}
+    return result
 
 
 def _normalize_trade_date(value: str) -> str:
@@ -275,6 +311,10 @@ def _finalize_market_history_frame(df, days: int):
 
 def fetch_market_history_frame(symbol: str, days: int, tool_context: ToolContext | None) -> tuple[Any, str, list[str]]:
     errors: list[str] = []
+    if market_pg.enabled():
+        end = cn_today()
+        bars = market_pg.history(symbol, end - timedelta(days=days * 3 + 30), end, index=True)
+        return bars, "postgresql", errors
     api_key = get_credential(tool_context, "tickflow_api_key", "TICKFLOW_API_KEY")
     if api_key:
         try:

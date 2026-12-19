@@ -15,6 +15,15 @@ export function ShadowLedgerPage() {
   const copy = shadowCopy(locale)
   const query = useShadowLedger()
   const [selectedAsOf, setSelectedAsOf] = useState<string | null>(null)
+  if (import.meta.env.VITE_MARKET_SOURCE === 'postgresql') return (
+    <section className="mx-auto max-w-3xl p-5">
+      <h1 className="text-xl font-semibold">{copy.title}</h1>
+      <p className="mt-3 text-sm text-muted-foreground">{locale === 'zh-CN'
+        ? '个人站尚未启用模拟交易账本。筛选候选不会自动建仓，暂无模拟持仓和净值。'
+        : 'Paper trading is not enabled on this private site. Screen results do not open positions.'}</p>
+      <a className="mt-4 inline-block text-primary underline" href="/tracking">{locale === 'zh-CN' ? '查看候选跟踪' : 'Review candidates'}</a>
+    </section>
+  )
   if (query.isLoading) return <WyckoffLoading />
   if (query.isError || !query.data) {
     return (
@@ -65,6 +74,7 @@ function useShadowLedger() {
   const userId = useAuthStore((state) => state.user?.id)
   return useQuery({
     queryKey: ['shadow-ledger', userId || 'guest'],
+    enabled: import.meta.env.VITE_MARKET_SOURCE !== 'postgresql',
     queryFn: async () => {
       const { data: { session } } = await supabase.auth.getSession()
       return requestShadowLedger(session?.access_token)

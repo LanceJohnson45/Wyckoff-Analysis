@@ -49,12 +49,29 @@ export function deepSeekResponsesBaseUrl(chatBaseUrl: string): string {
   }
 }
 
+export function modelSessionFetch(send: typeof globalThis.fetch, session?: unknown): typeof globalThis.fetch {
+  const id = typeof session === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(session) ? session : crypto.randomUUID()
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.hostname !== 'opencode.ai' || !url.pathname.startsWith('/inference/')) return send(input, init)
+    const headers = new Headers(init?.headers)
+    headers.set('user-agent', 'wyckoff-research/1.0')
+    headers.set('x-opencode-session', id)
+    return send(input, { ...init, headers })
+  }
+}
+
+export function anthropicBaseUrl(raw: string): string {
+  const base = raw.replace(/\/+$/, '')
+  return base.endsWith('/v1') ? base : `${base}/v1`
+}
+
 export function resolveChatLanguageModel(
   config: ChatLanguageModelConfig,
   fetchImpl: typeof globalThis.fetch,
 ): ResolvedChatLanguageModel {
   if (config.protocol === 'anthropic') {
-    const provider = createAnthropic({ apiKey: config.api_key, baseURL: config.base_url, fetch: fetchImpl })
+    const provider = createAnthropic({ apiKey: config.api_key, baseURL: anthropicBaseUrl(config.base_url), fetch: fetchImpl })
     const model = provider.chat(config.model)
     return { model, nestedModel: model, providerTools: {}, transport: 'chat' }
   }

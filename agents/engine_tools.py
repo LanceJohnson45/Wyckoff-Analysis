@@ -45,7 +45,11 @@ def wyckoff_diagnose(code: str) -> dict:
             return {"error": f"无法获取 {code} 的行情数据"}
 
         df = normalize_hist_df(raw)
-        cfg = FunnelConfig()
+        from core.market_funnel_config import funnel_config_for_market
+        from integrations.market_pg import cache_key
+
+        market = cache_key(code).partition(":")[0].lower()
+        cfg = funnel_config_for_market(market) if market in {"us", "hk"} else FunnelConfig()
         tr = identify_trading_range(df, cfg)
         result = detect_structure_triggers([code], {code: df}, cfg)
 

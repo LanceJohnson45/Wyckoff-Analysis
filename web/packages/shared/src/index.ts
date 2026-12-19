@@ -1,4 +1,6 @@
 export type { UserSettings, PortfolioState, Position, TradeOrder } from './types'
+export { benchmarks, cnScreen, screenReport, screenReportDetail, usScreen, usReview } from './us-screen'
+export type { ScreenMarket, ScreenReportPayload } from './us-screen'
 export {
   ALLOWED_MODEL_BASE_URLS,
   ALLOWED_PROXY_TARGET_ORIGINS,
@@ -11,6 +13,8 @@ export {
   isSafeProviderBaseUrl,
 } from './constants'
 export type { Provider } from './constants'
+export { isGoogleGeminiChat, patchGeminiRequestBody } from './gemini-request'
+export { MODEL_SCENES, readSceneModels, isPublicModelUrl, type ModelScene, type SceneModels } from './model-scenes'
 export {
   PLANET_MEMBERSHIP_TIME_ZONE,
   PLANET_MEMBERSHIP_URL,
@@ -163,7 +167,8 @@ export {
   PATTERN_REVIEW_EMPTY_MESSAGE,
   PATTERN_REVIEW_SCOPE_NOTE,
 } from './pattern-review'
-export type { DedupeTrackingRow, PatternReviewRow, TrackingStockGroup } from './pattern-review'
+export type { DedupeTrackingRow, PatternReviewPayload, PatternReviewRow, TrackingStockGroup } from './pattern-review'
+export { formatFunnelReviewDigest } from './pattern-review'
 export {
   attributionExecutionImpactText,
   attributionFormalDynamicLabel,

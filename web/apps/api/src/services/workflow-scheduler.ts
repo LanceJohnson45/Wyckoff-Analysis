@@ -1,8 +1,8 @@
 import type { Env } from '../app'
 import { sanitizeLogText } from './request-observability'
 
-const DEFAULT_REPO = 'YoungCan-Wang/WyckoffTradingAgent'
-const DEFAULT_REF = 'main'
+const DEFAULT_REPO = 'LanceJohnson45/Wyckoff-Analysis'
+const DEFAULT_REF = 'deploy'
 const GITHUB_API_BASE = 'https://api.github.com'
 
 export type ScheduledWorkflowDispatch = {
@@ -35,25 +35,20 @@ export function resolveScheduledWorkflows(scheduledTimeMs: number): ScheduledWor
   const dt = new Date(scheduledTimeMs)
   const utcDay = dt.getUTCDay()
   const isMonToFri = utcDay >= 1 && utcDay <= 5
-  const isSunToThu = utcDay >= 0 && utcDay <= 4
   const slot = `${dt.getUTCHours()}:${String(dt.getUTCMinutes()).padStart(2, '0')}`
 
   if (slot === '0:20' && isMonToFri) {
     return [{ workflow: 'premarket_risk.yml', inputs: { backstop: 'true' } }]
   }
-  if (slot === '8:10' && isMonToFri) return [{ workflow: 'sector_continuity.yml' }]
-  if (slot === '8:35' && isMonToFri) return [{ workflow: 'wyckoff_funnel_hk.yml' }]
-  if (slot === '9:17' && isSunToThu) {
-    return [{ workflow: 'wyckoff_funnel.yml', inputs: { backstop: 'true' } }]
+  if (slot === '10:00' && isMonToFri) {
+    return [{ workflow: 'wyckoff_funnel.yml' }]
   }
-  if (slot === '15:00' && isMonToFri) return [{ workflow: 'recommendation_tracking_reprice.yml' }]
-  if (slot === '15:30' && isMonToFri) {
-    return [{
-      workflow: 'signal_feedback.yml',
-      inputs: { run_weekly_reflection: utcDay === 5 ? 'true' : 'false' },
-    }]
+  if (slot === '21:35' && isMonToFri) {
+    return [{ workflow: 'wyckoff_funnel_us.yml' }]
   }
-  if (slot === '21:35' && isMonToFri) return [{ workflow: 'wyckoff_funnel_us.yml' }]
+  if (slot === '19:00' && utcDay === 0) {
+    return [{ workflow: 'db_maintenance.yml' }]
+  }
   return []
 }
 

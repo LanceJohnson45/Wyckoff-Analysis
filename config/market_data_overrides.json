@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "securities": [
+    {
+      "market": "us",
+      "symbol": "AES",
+      "exclude": true,
+      "effective_from": "2026-12-02",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/876661/000087666126000979/ruleprovisionnotice.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "TECH",
+      "exclude": true,
+      "effective_from": "2026-12-02",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/842023/000114036126046493/ef20086889_8k.htm"
+    },
+    {
+      "market": "cn",
+      "symbol": "002717",
+      "suspended_from": "2026-10-13",
+      "suspended_through": "2026-12-13",
+      "exclude": true,
+      "effective_from": "2026-12-14",
+      "reason": "confirmed_delisted",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-10-13/1225602315.PDF https://static.cninfo.com.cn/finalpage/2026-12-12/1225722896.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "301661",
+      "listing_date": "2026-12-08",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-12-07/1225710230.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "600180",
+      "suspended_from": "2026-12-01",
+      "suspended_through": "2026-12-03",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-12-04/1225706337.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "000831",
+      "suspended_from": "2026-11-02",
+      "suspended_through": "2026-11-15",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-11-14/1225671894.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "002129",
+      "suspended_from": "2026-11-02",
+      "suspended_through": "2026-11-15",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-11-14/1225672061.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "002623",
+      "suspended_from": "2026-11-03",
+      "suspended_through": "2026-11-09",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-11-10/1225664631.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "300237",
+      "suspended_from": "2026-11-05",
+      "suspended_through": "2026-11-05",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-11-05/1225658367.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "000004",
+      "exclude": true,
+      "effective_from": "2026-07-14",
+      "reason": "confirmed_delisted",
+      "evidence": "https://disc.static.szse.cn/disc/disk03/finalpage/2026-07-14/7ac00e87-c015-4085-b165-23f2a5a1ca42.PDF"
+    },
+    {
+      "market": "us",
+      "symbol": "CTRA",
+      "exclude": true,
+      "effective_from": "2026-05-07",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.devonenergy.com/news/2026/Devon-Energy-and-Coterra-Energy-Complete-Merger"
+    },
+    {
+      "market": "us",
+      "symbol": "BK",
+      "exclude": true,
+      "effective_from": "2026-05-21",
+      "reason": "ticker_changed_to_BNY",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/1390777/000139077726000086/bk-20260630.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "SATS",
+      "exclude": true,
+      "effective_from": "2026-06-24",
+      "reason": "ticker_changed_to_ECHO",
+      "evidence": "https://ir.echostar.com/node/33601/pdf"
+    },
+    {
+      "market": "us",
+      "symbol": "EA",
+      "exclude": true,
+      "effective_from": "2026-08-04",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/712515/000114036126031157/ef20079099_8k.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "AVB",
+      "exclude": true,
+      "effective_from": "2026-08-18",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/915912/000110465926097833/tm2623381d1_8k.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "EQR",
+      "exclude": true,
+      "effective_from": "2026-08-18",
+      "reason": "ticker_changed_to_VMRK",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/931182/000114036126033377/ef20080318_8k.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "WBD",
+      "exclude": true,
+      "effective_from": "2026-10-06",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/2041610/000110465926113913/tm2626659d7_8k.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "PSKY",
+      "exclude": true,
+      "effective_from": "2026-10-06",
+      "reason": "ticker_changed_to_SKYD",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/2041610/000110465926113913/tm2626659d7_8k.htm"
+    },
+    {
+      "market": "us",
+      "symbol": "KVUE",
+      "exclude": true,
+      "effective_from": "2026-11-02",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://www.sec.gov/Archives/edgar/data/55785/000110465926120990/tm2628636d1_ex99-1.htm"
+    },
+    {
+      "market": "cn",
+      "symbol": "001237",
+      "listing_date": "2026-05-22",
+      "evidence": "https://dataclouds.cninfo.com.cn/sjother2/regulatory/2026/20260522/f408c9034bdc163e7e111cfb5efa89f5.pdf"
+    },
+    {
+      "market": "cn",
+      "symbol": "001248",
+      "listing_date": "2026-07-02",
+      "evidence": "https://www.szse.cn/disclosure/notice/company/t20260701_621407.html"
+    },
+    {
+      "market": "cn",
+      "symbol": "301666",
+      "listing_date": "2026-04-16",
+      "evidence": "https://docs.static.szse.cn/www/market/periodical/month/W020260511542158346514.html"
+    },
+    {
+      "market": "cn",
+      "symbol": "002808",
+      "exclude": true,
+      "effective_from": "2026-07-14",
+      "reason": "confirmed_delisted",
+      "evidence": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-07-14/473d1b6c-2f3d-40dc-b335-eb7ed542457a.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "002898",
+      "exclude": true,
+      "effective_from": "2026-07-17",
+      "reason": "confirmed_delisted",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-07-17/1225428193.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "300029",
+      "exclude": true,
+      "effective_from": "2026-07-10",
+      "reason": "confirmed_delisted",
+      "evidence": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-07-10/4fbba685-0443-44d0-9e1a-561bb696277a.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "920305",
+      "exclude": true,
+      "effective_from": "2026-07-30",
+      "reason": "confirmed_delisted",
+      "evidence": "https://www.bse.cn/disclosure/2026/2026-07-29/8a64d7d9ca1641609307b4f2aa5fecaf.pdf"
+    },
+    {
+      "market": "cn",
+      "symbol": "601059",
+      "exclude": true,
+      "effective_from": "2026-10-19",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-10-19/1225610027.PDF"
+    },
+    {
+      "market": "cn",
+      "symbol": "601198",
+      "exclude": true,
+      "effective_from": "2026-10-19",
+      "reason": "merger_completed_former_ticker",
+      "evidence": "https://static.cninfo.com.cn/finalpage/2026-10-19/1225610019.PDF"
+    }
+  ]
+}

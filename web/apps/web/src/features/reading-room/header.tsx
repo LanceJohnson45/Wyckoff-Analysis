@@ -1,5 +1,8 @@
 import { Compass, MessageSquareText, Pin, type LucideIcon } from 'lucide-react'
+import { Link } from 'react-router'
 import { usePreferences } from '@/lib/preferences'
+import { useAuthStore } from '@/stores/auth'
+import { UsScreen } from './us-screen'
 import type { ChatConfig, ReadingRoomTab } from './types'
 
 export function ChatHeader({
@@ -18,15 +21,19 @@ export function ChatHeader({
   onTabChange: (tab: ReadingRoomTab) => void
 }) {
   const { t } = usePreferences()
+  const session = useAuthStore(s => s.session)
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border px-6 py-3">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border px-3 py-2 sm:px-6 sm:py-3">
       <div className="flex min-w-0 items-center gap-3">
         <h1 className="text-lg font-semibold">{t('chat.title')}</h1>
         {config.model && <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-200">{config.model}</span>}
         {config.agentLane && <span title="会员 Agent 服务模式" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-200">Agent</span>}
-        {!config.configured && hasUser && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-200">{config.error ? t('chat.configErrorBadge') : t('chat.noApiKey')}</span>}
+        {!config.configured && hasUser && <Link to="/settings#model" className="rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-800 underline underline-offset-2 dark:bg-amber-500/10 dark:text-amber-200">{config.error ? t('chat.configErrorBadge') : t('chat.noApiKey')}</Link>}
       </div>
       <ReadingRoomTabs activeTab={activeTab} messageCount={messageCount} watchCount={watchCount} onChange={onTabChange} />
+      {import.meta.env.VITE_MARKET_SOURCE === 'postgresql' && session && activeTab === 'desk' && (
+        <UsScreen />
+      )}
     </div>
   )
 }
@@ -75,7 +82,7 @@ function TabButton({
       role="tab"
       aria-selected={active}
       onClick={() => onChange(tab)}
-      className={`inline-flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-bold transition-all duration-200 ${
+      className={`inline-flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 sm:px-3 text-xs font-bold transition-all duration-200 ${
         active ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
       }`}
     >

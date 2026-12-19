@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 
-def test_get_market_history_returns_tickflow_digest(monkeypatch):
+def test_get_market_history_returns_tickflow_digest(monkeypatch, upstream_market):
     import agents.market_tools as mt
 
     calls = []

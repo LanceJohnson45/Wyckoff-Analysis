@@ -15,6 +15,7 @@ import {
 } from 'lightweight-charts'
 import { FibLevelPrimitive } from '@/features/fib-drawing/fib-level-primitive'
 import { fibPricePrecision, type FibBar, type FibDrawing } from '@/lib/fib-drawing'
+import { databaseMarket } from '@/lib/kline'
 import type { ThemeMode } from '@/lib/preferences'
 
 interface FibPriceChartProps {
@@ -51,7 +52,7 @@ export function FibPriceChart({ bars, drawing, theme, roomLabel, supplyLabel, on
     }
   }, [bars, drawing, theme, roomLabel, supplyLabel, onReset, onReady])
 
-  return <div ref={rootRef} className="h-full min-h-[420px] w-full" />
+  return <div ref={rootRef} className="absolute inset-0" />
 }
 
 function mountFibChart(
@@ -65,11 +66,12 @@ function mountFibChart(
   const colors = readFibTheme(theme)
   const chart = createChart(root, {
     width: root.clientWidth,
-    height: Math.max(root.clientHeight, 420),
-    layout: { background: { color: colors.background }, textColor: colors.mutedText, fontSize: 11 },
+    height: root.clientHeight,
+    layout: { background: { color: colors.background }, textColor: colors.mutedText, fontSize: 11, attributionLogo: !databaseMarket },
+    handleScroll: { vertTouchDrag: false },
     grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
     rightPriceScale: { borderColor: colors.border, scaleMargins: { top: 0.06, bottom: 0.2 } },
-    timeScale: { borderColor: colors.border, timeVisible: false, fixLeftEdge: true, fixRightEdge: true },
+    timeScale: { borderColor: colors.border, timeVisible: false, minBarSpacing: 0.1, fixLeftEdge: true, fixRightEdge: true },
     crosshair: { mode: 1 },
   })
   const precision = fibPricePrecision(drawing.swingHigh)
@@ -97,7 +99,7 @@ function mountFibChart(
 }
 
 function watchFibChartSize(root: HTMLElement, chart: IChartApi) {
-  const apply = () => chart.applyOptions({ width: root.clientWidth, height: Math.max(root.clientHeight, 420) })
+  const apply = () => chart.applyOptions({ width: root.clientWidth, height: root.clientHeight })
   const observer = new ResizeObserver(apply)
   observer.observe(root)
   apply()

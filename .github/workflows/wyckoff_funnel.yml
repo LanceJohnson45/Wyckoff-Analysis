@@ -1,221 +1,260 @@
-name: Wyckoff Funnel
+name: CN Daily Market Data
 
 on:
-  # 定时触发已迁至 Cloudflare Worker (wyckoff-api scheduled: 17 9 * * SUN-THU = 北京周日到周四 17:17)，
-  # 规避 GitHub 公开仓 schedule 队列动辄 20h+ 晚点。
-  # schedule:
-  #   - cron: '17 9 * * 0-4'
+  schedule:
+    # 北京18:00；交易日检查使用已收盘行情目标日。
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
-    inputs:
-      end_calendar_day:
-        description: "可选：回放目标自然日，例如 2026-05-26"
-        required: false
-        type: string
-      backstop:
-        description: "可选：true 时若目标交易日漏斗已完整落库则跳过（Worker 定时派发使用）"
-        required: false
-        default: "false"
-        type: string
 
+# 整轮串行，后来的定时运行排队，不能取消尚未完成的批次。
 concurrency:
-  group: step4-oms-a-share-${{ github.ref }}
-  cancel-in-progress: true
+  group: daily-job-${{ github.ref }}
+  cancel-in-progress: false
 
-permissions:
-  contents: read
+env:
+  PYTHONUNBUFFERED: "1"
+  DATA_SOURCE_DEBUG: "1"
+  TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
+  TIKFLOW_API_KEY: ${{ secrets.TIKFLOW_API_KEY }}
+  TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  PG_ENABLED: "1"
+  PG_HOST: ${{ secrets.PG_HOST }}
+  PG_PORT: ${{ secrets.PG_PORT }}
+  PG_DATABASE: ${{ secrets.PG_DATABASE }}
+  PG_USER: ${{ secrets.PG_USER }}
+  PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
+  PG_SSLMODE: ${{ secrets.PG_SSLMODE }}
+  PG_DSN: ${{ secrets.PG_DSN }}
+  FUNNEL_PREWARM_DAYS: "320"
+  FUNNEL_PREWARM_RECENT_GAP_MAX_AGE_DAYS: "45"
+  FUNNEL_PREWARM_TIMEOUT_MINUTES: "5"
+  TZ: Asia/Shanghai
 
 jobs:
-  run:
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      PYTHONUNBUFFERED: "1"
-      WYCKOFF_WRITE_CONTEXT: "server_job"
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-      FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
-      TICKFLOW_API_KEY: ${{ secrets.TICKFLOW_API_KEY }}
-      # TickFlow 日K批量上限为 120/min、200标的/次；主漏斗优先走批量接口。
-      TICKFLOW_KLINE_RATE_LIMIT_PER_MIN: "110"
-      FUNNEL_EXECUTOR_MODE: "thread"
-      FUNNEL_MAX_WORKERS: "4"
-      FUNNEL_BATCH_SIZE: "200"
-      FUNNEL_BATCH_SLEEP: "0.55"
-      END_CALENDAR_DAY: ${{ github.event.inputs.end_calendar_day || '' }}
-      DEFAULT_LLM_PROVIDER: ${{ secrets.DEFAULT_LLM_PROVIDER }}
-      STEP3_LLM_PROVIDER: ${{ vars.STEP3_LLM_PROVIDER || secrets.STEP3_LLM_PROVIDER || 'efficiency' }}
-      STEP3_LLM_FALLBACK_PROVIDERS: ${{ vars.STEP3_LLM_FALLBACK_PROVIDERS || secrets.STEP3_LLM_FALLBACK_PROVIDERS || 'deepseek,gemini' }}
-      STEP3_SEND_COMPLIANCE_BRIEF: "1"
-      STEP4_LLM_PROVIDER: ${{ vars.STEP4_LLM_PROVIDER || secrets.STEP4_LLM_PROVIDER || 'efficiency' }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
-      1ROUTE_API_KEY: ${{ secrets.ONEROUTE_API_KEY }}
-      1ROUTE_MODEL: ${{ secrets.ONEROUTE_MODEL }}
-      1ROUTE_BASE_URL: ${{ secrets.ONEROUTE_BASE_URL }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
-      OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
-      DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
-      QWEN_API_KEY: ${{ secrets.QWEN_API_KEY }}
-      QWEN_MODEL: ${{ secrets.QWEN_MODEL }}
-      QWEN_BASE_URL: ${{ secrets.QWEN_BASE_URL }}
-      ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
-      ZHIPU_MODEL: ${{ secrets.ZHIPU_MODEL }}
-      ZHIPU_BASE_URL: ${{ secrets.ZHIPU_BASE_URL }}
-      MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
-      MINIMAX_MODEL: ${{ secrets.MINIMAX_MODEL }}
-      MINIMAX_BASE_URL: ${{ secrets.MINIMAX_BASE_URL }}
-      VOLCENGINE_API_KEY: ${{ secrets.VOLCENGINE_API_KEY }}
-      VOLCENGINE_MODEL: ${{ secrets.VOLCENGINE_MODEL }}
-      VOLCENGINE_BASE_URL: ${{ secrets.VOLCENGINE_BASE_URL }}
-      EFFICIENCY_API_KEY: ${{ secrets.EFFICIENCY_API_KEY }}
-      EFFICIENCY_MODEL: ${{ secrets.EFFICIENCY_MODEL }}
-      EFFICIENCY_BASE_URL: ${{ secrets.EFFICIENCY_BASE_URL }}
-      TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
-      FUYAO_API_KEY: ${{ secrets.FUYAO_API_KEY || secrets.HITHINK_FINANCE_API_KEY }}
-      STEP3_ENABLE_FUYAO_CONTEXT: ${{ vars.STEP3_ENABLE_FUYAO_CONTEXT || '1' }}
-      MY_PORTFOLIO_STATE: ${{ secrets.MY_PORTFOLIO_STATE }}
-      TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      SUPABASE_USER_ID: ${{ secrets.SUPABASE_USER_ID }}
-      # 私人实盘持仓诊断与 Step4 AI 调仓/卖点工单默认关闭（Exit Attribution 实测卖点胜率极低）；
-      # 代码与参数保留，需恢复时将 vars.DAILY_JOB_SKIP_STEP4 设为 0 即可。
-      DAILY_JOB_SKIP_STEP4: ${{ vars.DAILY_JOB_SKIP_STEP4 || '1' }}
-      # 影子账本（paper ledger）：shadow_* 五张表与 seed 账户已建好，开启记账。
-      # 只写 USER_SHADOW:*（写入侧有前缀硬断言），挂在 Step4 之后且异常被吞，不影响实盘。
-      # 需要停掉时把 vars.SHADOW_LEDGER_ENABLED 设为 0，不必改 workflow。
-      SHADOW_LEDGER_ENABLED: ${{ vars.SHADOW_LEDGER_ENABLED || '1' }}
-      RAG_SEMANTIC_VETO_ENABLED: ${{ vars.RAG_SEMANTIC_VETO_ENABLED || '1' }}
-      RAG_SEMANTIC_PROVIDER: ${{ vars.RAG_SEMANTIC_PROVIDER || secrets.RAG_SEMANTIC_PROVIDER || 'efficiency' }}
-      # 实盘风控：ATR/结构止损优先，-12% 仅灾难地板；非主线 5 日时间管理见 holding_time_policy
-      STEP4_BUY_HARD_STOP_ENABLED: "1"
-      # 止损 12% -> 5%。生产回测（66 交易日/123 笔/含真实成本）四档单调：
-      #   无止损  总收益 -16.49%  夏普 -1.965  回撤 -24.69%  VaR95 -22.14%
-      #   -12%    总收益  -5.71%  夏普 -0.794  回撤 -14.51%  VaR95 -12.18%（原实盘值）
-      #   -8%     总收益  +0.04%  夏普 -0.068  回撤 -10.22%  VaR95  -9.70%
-      #   -5%     总收益  +7.31%  夏普 +0.871  回撤  -7.25%  VaR95  -9.69%
-      # 代价是胜率由 46.34% 降到 37.40%——机制是用更多小亏换掉少数巨亏，
-      # 收益来自「没有大亏」而非「多赚」，故执行纪律不能中途干预。
-      STEP4_BUY_HARD_STOP_PCT: "5.0"
-      STEP4_BUY_STOP_MODE: "floor"
-      STEP4_PROBE_BUDGET_LIMIT: "0.10"
-      STEP4_REPAIR_PROBE_BUDGET_LIMIT: "0.05"
-      STEP4_ATTACK_BUDGET_LIMIT: "0.20"
-      STEP4_BUY_BLOCK_REGIMES: "UNKNOWN,NEUTRAL,PANIC_REPAIR,RISK_OFF,CRASH,BLACK_SWAN"
-      # 联动实测放开：BEAR_REBOUND 超额 +4.08pct(4/4 为正)、RISK_ON +6.07pct(3/3)。
-      # RISK_ON 已从豁免名单移除（移除后自动回落到代码默认禁买集）。
-      # 此前依「联动实测 +6.07pct（3/3 为正）」放开，但那只有 3 个样本日。
-      # 两次独立的跨周期回测均显示该档为负，且样本在扩大后更差：
-      #   2026-08-21 六个月网格：4 笔  胜率 25.0%  均收 -2.96%
-      #   2026-08-22 六周期网格：6 笔  胜率 16.7%  均收 -5.03%（中位 -6.81%）
-      # 回测生成的交易手册亦明确写「RISK_ON 禁止新仓｜生产市场闸门固定禁止，
-      # 不以近期样本收益解禁」。样本仍偏小（6 笔），但两次同向为负、方向与放开依据相反，
-      # 且禁买是保守侧，故先恢复禁买。
-      STEP4_BUY_ALLOW_REGIMES: "BEAR_REBOUND"
-      # 把硬防守档降为「小仓试探」而非完全禁买（只认 RISK_OFF，白名单见
-      # core/market_trade_mode.PROBE_DOWNGRADABLE_REGIMES）。默认留空 = 行为与此前逐位相同。
-      # 与 ALLOW 分开是刻意的：ALLOW 在 resolve_market_trade_mode 里对硬防守档故意无效，
-      # 有两条回归测试钉住（test_hard_defense_regimes_ignore_allow_list /
-      # test_defensive_regimes_never_openable_by_allow），不能借道它开这个口。
-      # 开启后 RISK_OFF 走 confirmation_only：配额压到 1 只、禁 ATTACK、禁满配额 L4。
-      # 依据与边界见 _probe_downgraded_regimes 文档串——要点是那句「回测全周期弱势」
-      # 已被实测冲掉（换窗口符号整列翻转、环移 p 全不显著），但漏斗在这些天的选票
-      # 也没跑赢动量匹配对照，故只降档限仓、不整层放开。
-      STEP4_BUY_PROBE_REGIMES: ${{ vars.STEP4_BUY_PROBE_REGIMES || '' }}
-      # 留空：叠加验证显示该改动与 5% 止损重复用药。同区间 66 交易日：
-      #   仅止损 -5%          总收益 +7.31%  夏普 +0.871  Accum +1.776
-      #   禁 evr/sos + 止损5%  总收益 -0.14%  夏普 -0.122  Accum +0.610
-      # 两者单独都改善（禁 evr/sos 单独 -15.82%->-6.31%），但叠加后差 7.45pct。
-      # 原因：两个改动解决的是同一个问题（Trend 类亏损）。止损已把 Trend 从
-      # -3.109 控到 -1.196，此时再砍 Trend 只是把席位让给排名更靠后的次级 Accum
-      # 候选，Accum 均值因此从 +1.776 掉到 +0.610。开关保留，需要时可再开。
-      STEP4_BLOCK_BUY_SIGNAL_TYPES: ""
-      STEP4_REQUIRE_CONFIRMED_BUY_CANDIDATE: "1"
-      # AI 候选选择：按可交易 L4 收口，避免裸 SOS/EVR 噪声直接进入执行链路。
-      FUNNEL_AI_SELECTION_MODE: ${{ vars.FUNNEL_AI_SELECTION_MODE || 'tradeable_l4' }}
-      FUNNEL_AI_TOTAL_CAP: "8"
-      FUNNEL_AI_MAX_PER_SECTOR: "2"
-      # 生产按质量池统一裁剪；动态配额仅保留 shadow 对照。
-      FUNNEL_DYNAMIC_POLICY: ${{ vars.FUNNEL_DYNAMIC_POLICY || secrets.FUNNEL_DYNAMIC_POLICY || 'shadow' }}
-      FUNNEL_DYNAMIC_POLICY_HORIZON: "5"
-      STRATEGY_ATTRIBUTION_MAX_AGE_DAYS: "7"
-      FUNNEL_DEFENSIVE_FORCE_QUOTA: "1"
-      # A 股赚钱书：RISK_ON 禁新仓；NEUTRAL 主线/趋势主导
-      FUNNEL_AI_RISK_ON_TREND: "5"
-      FUNNEL_AI_RISK_ON_ACCUM: "1"
-      FUNNEL_LOSS_GUARD_RISK_ON_PRE5_RET: "35.0"
-      FUNNEL_MAX_STRUCTURE_STOP_PCT: "12.0"
-      FUNNEL_AI_RISK_OFF_TREND: "0"
-      FUNNEL_AI_RISK_OFF_ACCUM: "0"
-      # NEUTRAL 已于 #280 并入禁买（超额 -4.35pct、CI [-6.80,-2.07] 不跨 0），
-      # 配额保留用于 shadow 对照，不占正式推荐。
-      FUNNEL_AI_NEUTRAL_TREND: "5"
-      FUNNEL_AI_NEUTRAL_ACCUM: "1"
-      # BEAR_REBOUND 的 AI 配额由 0 -> 5/1，与其买入闸门放开对齐。
-      # 此前不一致：#280 把 BEAR_REBOUND 移出禁买名单（联动实测超额 +4.08pct、4/4 为正），
-      # 但该档 AI 配额仍是 0，候选进了池子也拿不到复核席位——2026-08-17 那天池内 4 只
-      # 候选（大北农/南方精工/宿迁联盛/新相微）次日全涨 9.7%~10.1%，而 AI 正式推荐 0 只。
-      FUNNEL_AI_BEAR_REBOUND_TREND: "5"
-      FUNNEL_AI_BEAR_REBOUND_ACCUM: "1"
-      # PANIC_REPAIR 单独成族并保持 0：超额 -4.09pct，与 BEAR_REBOUND 方向相反。
-      FUNNEL_AI_PANIC_REPAIR_TREND: "0"
-      FUNNEL_AI_PANIC_REPAIR_ACCUM: "0"
-      FUNNEL_L2_BYPASS_AI_ENABLED: "0"
-      FUNNEL_STRATEGIC_L2_BYPASS_AI_CAP: "2"
-      FUNNEL_THEME_RADAR_PROMOTE_CAP: "2"
-      FUNNEL_ENFORCE_TARGET_TRADE_DATE: "1"
-      FUNNEL_DATA_FRESHNESS_HARD_FAIL: "1"
-      DAILY_JOB_ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
-      TZ: Asia/Shanghai
-
+    timeout-minutes: 24
+    outputs:
+      should_run: ${{ steps.schedule.outputs.should_run }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      target_date: ${{ steps.plan.outputs.target_date }}
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@v4
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
-
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-
-      - name: Prepare artifact dirs
-        run: mkdir -p logs artifacts
-
-      - name: Run daily job
+          python -m pip install uv==0.12.5
+          uv sync --frozen --no-dev
+      - name: Check target trading day
+        id: schedule
+        timeout-minutes: 3
+        run: |
+          mkdir -p logs
+          set -o pipefail
+          uv run --frozen --no-dev python -m scripts.market_data_schedule --market cn \
+            2>&1 | tee logs/market_data_schedule.log
+      - name: Freeze universe and batch plan
+        id: plan
+        if: steps.schedule.outputs.should_run == 'true'
+        timeout-minutes: 10
         env:
-          BACKSTOP: ${{ (github.event_name == 'schedule' || github.event.inputs.backstop == 'true') && '--backstop' || '' }}
+          TARGET_DATE: ${{ steps.schedule.outputs.target_date }}
         run: |
           set -o pipefail
-          python -u scripts/daily_job.py --logs ${{ github.workspace }}/logs/daily_job.log $BACKSTOP \
-            2>&1 | tee -a ${{ github.workspace }}/logs/daily_job.console.log
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@v7
+          uv run --frozen --no-dev python -m scripts.market_data_batches plan \
+            --target-date "$TARGET_DATE" --trading-days "$FUNNEL_PREWARM_DAYS" \
+            --batch-size 400 --output logs/cn_daily_plan.json \
+            2>&1 | tee logs/cn_daily_plan.console.log
+      - name: Prefill missing CN daily bars in TickFlow batches
+        if: steps.plan.outcome == 'success'
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          uv run --frozen --no-dev python -m scripts.cn_tickflow_batch \
+            --plan logs/cn_daily_plan.json --recent-days "$FUNNEL_PREWARM_RECENT_GAP_MAX_AGE_DAYS" \
+            --suspensions-out logs/cn_suspensions.json \
+            2>&1 | tee logs/cn_tickflow_prefill.log
+      - name: Save frozen plan
+        if: steps.plan.outcome == 'success'
+        uses: actions/upload-artifact@v4
         with:
-          name: daily-job-artifacts-${{ github.run_number }}
+          name: cn-daily-plan
           path: |
-            logs/*.log
-            artifacts/**
-          # 90 天不是随手放宽:review_shadow_backtest 的 trace 只活在这份 artifact 里,
-          # 过期即样本永久消失。同动量对照要 MIN_DAYS=20 个**可评估**日,而最后 5 天没有
-          # T+5 行情,故最短需 25 个交易日 ≈ 35 个自然日;30 天只够 21 天,T+5 恒为
-          # 「样本不足」——2026-09-05 首跑实测 trace_days=20 → T+5 仅 15 天。
-          # 单份 0.2MB、仓库 public(90 天为上限),约 60 份合计 ~12MB。
-          # 真正的解法仍是 review_shadow_lane_daily 落库,届时这里可以调回 30。
-          retention-days: 90
-          if-no-files-found: warn
+            logs/cn_daily_plan.json
+            logs/cn_suspensions.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - name: Save preparation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cn-daily-preparation
+          path: logs/*.log
+          retention-days: 7
+          overwrite: true
 
+  fetch:
+    name: Fetch CN batch ${{ matrix.batch_id }}
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      # 同一账号限频共享：各批串行，不以并行作业绕过限频。
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install uv==0.12.5
+          uv sync --frozen --no-dev
+      - name: Load frozen plan
+        uses: actions/download-artifact@v4
+        with:
+          name: cn-daily-plan
+          path: data/batch-plan
+      - name: Verify PostgreSQL target
+        run: |
+          uv run --frozen --no-dev python -c "from integrations.postgres_base import postgres_configured; raise SystemExit(0 if postgres_configured() else 'PG连接配置缺失，不会回退到Supabase')"
+      - name: Prepare logs dir
+        run: mkdir -p logs
+      - name: Restore batch checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/funnel_prewarm_state.batch-${{ matrix.batch_id }}.json
+            data/yfinance_shares_cache.json
+          key: cn-batch-v1-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-${{ matrix.batch_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            cn-batch-v1-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-${{ matrix.batch_id }}-
+      - name: Fetch daily market data
+        timeout-minutes: 6
+        env:
+          BATCH_ID: ${{ matrix.batch_id }}
+        run: |
+          echo "::group::Prewarm cache (CN batch ${BATCH_ID})"
+          set -o pipefail
+          set +e
+          timeout --kill-after=30s "${FUNNEL_PREWARM_TIMEOUT_MINUTES}m" \
+            uv run --frozen --no-dev python -u scripts/funnel_prewarm.py --market cn \
+            --batch-plan data/batch-plan/cn_daily_plan.json --batch-id "$BATCH_ID" \
+            --suspension-snapshot data/batch-plan/cn_suspensions.json \
+            --trading-days "$FUNNEL_PREWARM_DAYS" --symbol-timeout-seconds 60 \
+            --dispatch-budget-seconds 180 \
+            --run-budget-seconds 240 \
+            2>&1 | tee logs/funnel_prewarm_cn.console.log
+          prewarm_status=${PIPESTATUS[0]}
+          set -e
+          echo "::endgroup::"
+          if [ "${prewarm_status}" -eq 124 ]; then
+            echo "::error title=Prewarm timeout::CN batch ${BATCH_ID} exceeded ${FUNNEL_PREWARM_TIMEOUT_MINUTES} minutes; partial progress was checkpointed and a same-day rerun will resume it."
+          elif [ "${prewarm_status}" -ne 0 ]; then
+            echo "::error title=Prewarm failed::CN batch ${BATCH_ID} exited with code ${prewarm_status}."
+          fi
+          exit "${prewarm_status}"
+      - name: Save batch checkpoint
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/funnel_prewarm_state.batch-${{ matrix.batch_id }}.json
+            data/yfinance_shares_cache.json
+          key: cn-batch-v1-${{ github.ref_name }}-${{ env.FUNNEL_PREWARM_DAYS }}-${{ matrix.batch_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload batch artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cn-daily-batch-${{ matrix.batch_id }}
+          path: logs/*
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true
+
+  report:
+    needs: [prepare, fetch]
+    if: ${{ always() && !cancelled() && (needs.prepare.outputs.should_run == 'true' || needs.prepare.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install uv==0.12.5
+          uv sync --frozen --no-dev
+      - name: Load frozen plan
+        if: needs.prepare.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: cn-daily-plan
+          path: data/batch-plan
+      - name: Download batch results
+        if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cn-daily-batch-*
+          path: batch-results
+          merge-multiple: false
+      - name: Verify complete pool coverage
+        if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+        run: |
+          mkdir -p logs
+          set -o pipefail
+          uv run --frozen --no-dev python -m scripts.market_data_batches merge \
+            --plan data/batch-plan/cn_daily_plan.json --source batch-results --output logs \
+            2>&1 | tee logs/cn_batch_merge.console.log
+      - name: Refresh analysis benchmark daily bars
+        if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+        timeout-minutes: 5
+        env:
+          TARGET_DATE: ${{ needs.prepare.outputs.target_date }}
+        run: |
+          mkdir -p logs
+          set -o pipefail
+          uv run --frozen --no-dev python -u scripts/refresh_market_benchmarks.py --market cn \
+            --end-date "$TARGET_DATE" 2>&1 | tee logs/benchmark_cn.console.log
+      - name: Upload aggregate artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-job-logs-${{ github.run_number }}
+          path: logs/*
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true
+      - name: Notify daily data result
+        id: notify_data
+        if: ${{ always() && !cancelled() }}
+        env:
+          DATA_REPORT_WEBHOOK_URL: ${{ secrets.DATA_REPORT_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          DATA_RUN_STATUS: ${{ needs.prepare.result == 'success' && needs.fetch.result == 'success' && job.status == 'success' && 'success' || 'failure' }}
+          DATA_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          uv run --frozen --no-dev python -m scripts.market_data_notification \
+            --market cn --summary-dir logs \
+            --run-status "$DATA_RUN_STATUS" --run-url "$DATA_RUN_URL"
       - name: Notify on failure
-        if: failure()
+        if: ${{ failure() && steps.notify_data.outcome != 'success' }}
         env:
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
