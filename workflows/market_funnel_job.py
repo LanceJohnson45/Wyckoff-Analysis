@@ -391,6 +391,61 @@ def _require_tickflow_client() -> TickFlowClient:
     return TickFlowClient(api_key=api_key)
 
 
+def _compute_regime_gate(bench_df: pd.DataFrame | None, bench_symbol: str) -> dict[str, Any]:
+    """V1 大盘水温硬闸门：基准收盘 >= MA20 且 MA20 不向下（>= 3日前 MA20）。"""
+    closes = _sorted_close_series(bench_df)
+    if closes is None or len(closes) < 23:
+        return {"allowed": False, "benchmark": bench_symbol, "label": "基准样本不足，暂停开新仓"}
+    ma20 = closes.rolling(20).mean()
+    latest_close = float(closes.iloc[-1])
+    latest_ma20 = float(ma20.iloc[-1])
+    prev_ma20 = float(ma20.iloc[-4])
+    slope_pct = (latest_ma20 / prev_ma20 - 1.0) * 100.0 if prev_ma20 > 0 else 0.0
+    allowed = latest_close >= latest_ma20 and latest_ma20 >= prev_ma20
+    label = (
+        f"大盘水温达标（{bench_symbol} 站上上升 MA20），允许开新仓"
+        if allowed
+        else f"大盘水温不达标（{bench_symbol} 低于 MA20 或均线向下），暂停 Wyckoff 开新仓"
+    )
+    return {
+        "allowed": allowed,
+        "benchmark": bench_symbol,
+        "close": round(latest_close, 2),
+        "ma20": round(latest_ma20, 2),
+        "ma20_slope_pct": round(slope_pct, 2),
+        "label": label,
+    }
+
+
+def _compute_us_martin_candidates(
+    df_map: dict[str, pd.DataFrame],
+    bench_df: pd.DataFrame | None,
+    name_map: Mapping[str, str],
+    limit: int = 15,
+) -> list[dict[str, Any]]:
+    """美股顺势 Martin Luk 日 K 盘后扫描（方案 A：输出次日 Buy Stop 触发价与 D.low 止损价）。"""
+    from core.martin_luk_daily import MartinDailyConfig, compute_martin_factors, scan_martin_daily
+
+    cfg = MartinDailyConfig.for_market("us")
+    b_closes = _sorted_close_series(bench_df)
+    b_ret = (
+        float((b_closes.iloc[-1] / b_closes.iloc[-cfg.rs_window - 1] - 1.0) * 100.0)
+        if b_closes is not None and len(b_closes) > cfg.rs_window
+        else None
+    )
+    hits: list[dict[str, Any]] = []
+    for sym, df in df_map.items():
+        if df is None or len(df) < 85 or not {"date", "open", "high", "low", "close", "volume"}.issubset(df.columns):
+            continue
+        factored = compute_martin_factors(df, cfg)
+        sig = scan_martin_daily(factored, cfg, bench_rs_return=b_ret, symbol=sym)
+        if sig:
+            sig["name"] = str(name_map.get(sym) or sym)
+            hits.append(sig)
+    hits.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
+    return hits[:limit]
+
+
 def _build_funnel_result(
     runtime: RuntimeConfig,
     universe_symbols: list[str],
@@ -401,8 +456,11 @@ def _build_funnel_result(
     metrics: dict[str, Any],
     candidates: list[dict[str, Any]],
     report_path: Path | None,
+    *,
+    regime_gate: dict[str, Any] | None = None,
+    martin_candidates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "ok": bool(quotes and df_map),
         "market": runtime.spec.key,
         "label": runtime.spec.label,
@@ -427,6 +485,11 @@ def _build_funnel_result(
             "min_quote_price": runtime.min_quote_price,
         },
     }
+    if regime_gate is not None:
+        out["regime_gate"] = regime_gate
+    if martin_candidates is not None:
+        out["martin_candidates"] = martin_candidates
+    return out
 
 
 def run_funnel_for_ranked(
@@ -514,6 +577,9 @@ def run_market_funnel(
     symbols = [str(item["symbol"]) for item in ranked]
     report_path = market_funnel_report_path(runtime.output_path)
     metrics, candidates = run_funnel_for_ranked(ranked, df_map, runtime, bench_df, bench_symbol)
+    regime_gate = _compute_regime_gate(bench_df, bench_symbol)
+    name_map = {str(item["symbol"]): str(item["name"]) for item in ranked}
+    martin_candidates = _compute_us_martin_candidates(df_map, bench_df, name_map) if runtime.spec.key == "us" else []
     result = _build_funnel_result(
         runtime,
         universe_symbols,
@@ -524,6 +590,8 @@ def run_market_funnel(
         metrics,
         candidates,
         report_path,
+        regime_gate=regime_gate,
+        martin_candidates=martin_candidates,
     )
     write_market_funnel_output(runtime.output_path, result)
     write_market_funnel_report(report_path, result)

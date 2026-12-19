@@ -467,7 +467,7 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
                 ),
             )
 
-            _rebuild_shadow_ledger(cur, all_dates, min_day, by_day, bars, cfg)
+            _rebuild_shadow_ledger(cur, all_dates, min_day, by_day, bars, bench, cfg)
         pconn.commit()
     return {
         "market": market,
@@ -478,12 +478,23 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
     }
 
 
+def _compute_regime_ok(all_dates: list[date], bench: dict[date, tuple[float, float, float, float]]) -> dict[date, bool]:
+    """V1 大盘水温硬闸门：基准收盘 >= MA20 且 MA20 不向下（>= 3日前 MA20）。"""
+    closes = [(d, bench[d][3]) for d in all_dates if d in bench and bench[d][3] > 0]
+    ma20 = {d: sum(c for _, c in closes[i - 19 : i + 1]) / 20.0 for i, (d, _) in enumerate(closes) if i >= 19}
+    return {
+        d: (i >= 22 and d in ma20 and c >= ma20[d] and ma20[d] >= ma20.get(closes[i - 3][0], ma20[d]))
+        for i, (d, c) in enumerate(closes)
+    }
+
+
 def _rebuild_shadow_ledger(
     cur,
     all_dates: list[date],
     start_day: date,
     by_day: dict[date, list[dict[str, Any]]],
     bars: dict[str, dict[date, tuple[float, float, float, float]]],
+    bench: dict[date, tuple[float, float, float, float]],
     cfg: dict[str, Any],
 ) -> None:
     account_id = str(cfg["account_id"])
@@ -491,6 +502,7 @@ def _rebuild_shadow_ledger(
     lot_size = int(cfg["lot_size"])
     t_plus_1 = bool(cfg["t_plus_1"])
     max_gap_up = cfg["max_gap_up"]
+    regime_ok = _compute_regime_ok(all_dates, bench)
 
     cur.execute("DELETE FROM personal.shadow_positions WHERE account_id = %s", (account_id,))
     cur.execute("DELETE FROM personal.shadow_events WHERE account_id = %s", (account_id,))
@@ -645,8 +657,8 @@ def _rebuild_shadow_ledger(
             ),
         )
 
-        # 4. 收盘后把当日漏斗选出的前 2 只排入次日买入队列
-        if day in by_day:
+        # 4. 收盘后仅在大盘水温达标（V1 Regime Gate）时，才把当日漏斗前 2 只排入次日买入队列
+        if day in by_day and regime_ok.get(day, False):
             pending_buys = by_day[day][:2]
 
     # 写入最终账户与持仓快照

@@ -54,6 +54,32 @@ export const usReview = z.object({
   rows: z.array(candidate.extend({ initial: price, last: price })).max(100),
 })
 
+const regimeGate = z.object({
+  allowed: z.boolean(),
+  benchmark: z.string(),
+  close: z.number().optional(),
+  ma20: z.number().optional(),
+  ma20_slope_pct: z.number().optional(),
+  label: z.string(),
+})
+
+const martinCandidate = z.object({
+  symbol: z.string(),
+  name: z.string().optional(),
+  date: z.string().optional(),
+  branches: z.array(z.string()).default([]),
+  score: z.number(),
+  close: z.number(),
+  trigger_high: z.number(),
+  stop_low: z.number(),
+  stop_dist_pct: z.number(),
+  support_kind: z.string().optional(),
+  support_price: z.number().optional(),
+  adr_20: z.number().optional(),
+  rs_20: z.number().nullable().optional(),
+  contraction: z.boolean().optional(),
+})
+
 // 只有本地报告的公开投影可以离开服务器。A 股与美股共用同一份报告形态，
 // 市场靠 market 字段区分，读取端必须核对它和请求的市场一致。
 export const usScreen = z.object({
@@ -66,6 +92,8 @@ export const usScreen = z.object({
   }),
   top_candidates: z.array(candidate).max(100),
   top_trend_watch: z.array(trendWatchItem).max(100).optional().default([]),
+  regime_gate: regimeGate.optional(),
+  martin_candidates: z.array(martinCandidate).max(50).optional().default([]),
 })
 
 /** 服务端读盘室工具用的完整报告；只在进程内流转，不挂在 HTTP 上。 */

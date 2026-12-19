@@ -19,17 +19,82 @@ function TagPills({ tags }: { tags?: { industry?: string; industrySw?: string; c
   )
 }
 
+type MartinItem = NonNullable<ReturnType<typeof screenReport.parse>['martin_candidates']>[number]
+type RegimeGate = ReturnType<typeof screenReport.parse>['regime_gate']
+
+function RegimeBanner({ gate }: { gate?: RegimeGate }) {
+  if (!gate) return null
+  const tone = gate.allowed
+    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+    : 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+  return (
+    <div className={`my-2 rounded-md border px-2.5 py-1.5 text-xs ${tone}`}>
+      <span className="font-medium">{gate.allowed ? '● 开仓许可：' : '● 暂停开仓：'}</span>
+      <span>{gate.label}</span>
+      {gate.close != null && gate.ma20 != null && (
+        <span className="ml-2 tabular-nums opacity-85">
+          收盘 {gate.close.toFixed(2)} / MA20 {gate.ma20.toFixed(2)}
+          {gate.ma20_slope_pct != null && ` (${gate.ma20_slope_pct >= 0 ? '+' : ''}${gate.ma20_slope_pct.toFixed(2)}%)`}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function MartinList({ rows, zh }: { rows: MartinItem[]; zh: boolean }) {
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">
+        {zh
+          ? '顺势领涨股日 K 回调通道（方案 A）：次日盘中突破「触发价」挂 Buy Stop 入场，跌破「止损价」离场，跳空超 +4% 放弃追高。'
+          : 'Martin daily pullback channel (Plan A): Buy Stop above trigger_high, stop at stop_low, skip gaps > +4%.'}
+      </p>
+      <ul className="mt-1 divide-y divide-border">
+        {rows.map((r) => (
+          <li key={r.symbol} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <a href={`/analysis?symbol=${encodeURIComponent(r.symbol)}`} className="font-medium hover:underline">
+                <strong>{r.symbol}</strong> {r.name && r.name !== r.symbol ? r.name : ''}
+              </a>
+              <div className="flex items-center gap-1 text-[11px]">
+                {r.branches.map((b) => (
+                  <span key={b} className="rounded bg-blue-500/10 px-1.5 py-0.5 text-blue-700 dark:text-blue-300">
+                    {b === 'mature' ? '成熟趋势回调' : b === 'early' ? '早期突破首回踩' : b}
+                  </span>
+                ))}
+                {r.contraction && <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">缩幅蓄势</span>}
+              </div>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+              <span className="font-medium text-foreground">触发价(Buy Stop) {r.trigger_high.toFixed(2)}</span>
+              <span className="font-medium text-rose-700 dark:text-rose-300">止损价 {r.stop_low.toFixed(2)} (-{r.stop_dist_pct.toFixed(1)}%)</span>
+              <span>收盘 {r.close.toFixed(2)}</span>
+              {r.adr_20 != null && <span>ADR20 {r.adr_20.toFixed(1)}%</span>}
+              {r.rs_20 != null && <span>RS20 {r.rs_20 >= 0 ? '+' : ''}{r.rs_20.toFixed(1)}%</span>}
+            </div>
+          </li>
+        ))}
+        {!rows.length && <li className="py-2 text-xs text-muted-foreground">{zh ? '本期暂无符合窄止损条件的 Martin 日 K 候选。' : 'No Martin daily candidates.'}</li>}
+      </ul>
+    </>
+  )
+}
+
 export function UsScreen() {
   const zh = usePreferences().locale === 'zh-CN'
   const [market, setMarket] = useState<ScreenMarket>('cn')
-  const [tab, setTab] = useState<'candidates' | 'trend'>('candidates')
+  const [tab, setTab] = useState<'candidates' | 'trend' | 'martin'>('candidates')
   const { data, isPending, refetch } = useMarketReport(`${market}-screen`, screenReport.parse)
   const label = market === 'cn' ? (zh ? 'A股' : 'CN') : (zh ? '美股' : 'US')
+  const switchMarket = (item: ScreenMarket) => {
+    setMarket(item)
+    if (item === 'cn' && tab === 'martin') setTab('candidates')
+  }
   const picker = <div className="flex gap-1 text-xs">
     {(['cn', 'us'] as const).map(item => <button
       key={item}
       type="button"
-      onClick={() => setMarket(item)}
+      onClick={() => switchMarket(item)}
       className={`rounded px-1.5 py-0.5 ${market === item ? 'bg-muted font-medium' : 'text-muted-foreground'}`}
       aria-pressed={market === item}
     >{item === 'cn' ? (zh ? 'A股' : 'CN') : (zh ? '美股' : 'US')}</button>)}
@@ -40,30 +105,37 @@ export function UsScreen() {
       {isPending ? (zh ? `正在读取${label}筛选…` : `Loading ${label} screen…`) : (zh ? `${label}筛选暂不可用，点击重试` : `${label} screen unavailable. Retry`)}
     </button>
   </div>
-  const { metrics: m, fetch_stats: stats, top_candidates: rows, top_trend_watch: trends = [] } = data
+  const { metrics: m, fetch_stats: stats, top_candidates: rows, top_trend_watch: trends = [], martin_candidates: martins = [] } = data
   const top10Trends = trends.slice(0, 10)
   return (
     <details className="max-h-[42dvh] min-w-0 basis-full overflow-auto overscroll-contain break-words border-t border-border pt-2 text-sm">
       <summary className="cursor-pointer font-medium">
         {zh ? `${label} Wyckoff 收盘筛选` : `${label} Wyckoff close`} · {stats.as_of} · {zh ? '报价' : 'Quotes'} {data.quote_count}/{data.universe_symbol_count} · {zh ? '买点' : 'Hits'} {rows.length} · {zh ? '趋势观察' : 'Trend'} {top10Trends.length}
+        {market === 'us' && martins.length > 0 && ` · Martin ${martins.length}`}
         {stats.missing_quotes > 0 && <span className="ml-2 text-amber-700 dark:text-amber-300">{zh ? '部分覆盖' : 'Partial coverage'}</span>}
       </summary>
+      <RegimeBanner gate={data.regime_gate} />
       <div className="my-2 flex flex-wrap items-center justify-between gap-2">
         {picker}
-        <div className="flex gap-1 text-xs">
+        <div className="flex flex-wrap gap-1 text-xs">
           <button type="button" onClick={() => setTab('candidates')} className={`rounded px-2 py-0.5 ${tab === 'candidates' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
             {zh ? `买点确认 (${rows.length})` : `Candidates (${rows.length})`}
           </button>
           <button type="button" onClick={() => setTab('trend')} className={`rounded px-2 py-0.5 ${tab === 'trend' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
             {zh ? `趋势观察池 Top ${top10Trends.length}` : `Trend Watch (${top10Trends.length})`}
           </button>
+          {market === 'us' && (
+            <button type="button" onClick={() => setTab('martin')} className={`rounded px-2 py-0.5 ${tab === 'martin' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+              {zh ? `Martin 趋势回调 (${martins.length})` : `Martin (${martins.length})`}
+            </button>
+          )}
         </div>
       </div>
       <p className="my-1.5 text-xs text-muted-foreground">
         {m.benchmark_symbol} · {zh ? '日线可用' : 'Valid histories'} {data.fetched_count}/{data.selected_count} · L1 {m.layer1} · L2 {m.layer2} · L3 {m.layer3} · {zh ? '触发' : 'Hits'} {m.total_hits}
         {' · '}{zh ? '行业覆盖' : 'Sector coverage'} {m.sector_coverage}/{m.layer2}
       </p>
-      {tab === 'candidates' ? (
+      {tab === 'martin' ? <MartinList rows={martins} zh={zh} /> : tab === 'candidates' ? (
         <>
           <p className="text-xs text-muted-foreground">{zh ? `展示 ${rows.length} 只买点确认候选（点击代码可跳转单股分析）。` : `Showing ${rows.length} research candidates.`}</p>
           <ul className="mt-1 divide-y divide-border">
