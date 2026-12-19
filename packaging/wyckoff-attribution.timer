@@ -1,0 +1,10 @@
+[Unit]
+Description=Run local PostgreSQL strategy attribution and shadow ledger after CN close
+
+[Timer]
+OnCalendar=Mon..Fri 11:30:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

@@ -12,6 +12,8 @@ import {
 } from 'lucide-react'
 import type { TranslationKey } from '@/lib/preferences'
 
+export type DeskMarket = 'cn' | 'us'
+
 export interface DeskScenario {
   id: string
   title: string
@@ -106,6 +108,59 @@ export const SHORTCUTS: DeskShortcut[] = [
     metric: '归因',
   },
 ]
+
+export function getScenariosForMarket(market: DeskMarket): DeskScenario[] {
+  if (market === 'cn') return SCENARIOS
+  return [
+    {
+      ...SCENARIOS[0]!,
+      description: '美股大盘(SPY/QQQ/IWM)、持仓与美股候选池。',
+      prompt: '做一次美股盘前读盘：先看美股大盘（SPY.US / QQQ.US / IWM.US）近期量价水温，再结合我的美股持仓、最新美股收盘漏斗候选池（screen_stocks market=us）和威科夫形态复盘，给出今晚只需要盯的 3 件事。',
+    },
+    {
+      ...SCENARIOS[1]!,
+      description: '判断美股当前更适合进攻、等待还是防守。',
+      prompt: '做一次美股盘中读盘：先看美股三大指数（SPY.US / QQQ.US / IWM.US）结构，再判断今晚美股更适合进攻、等待还是防守；如果需要我补美股代码，请直接问我。',
+    },
+    {
+      ...SCENARIOS[2]!,
+      description: '结合美股收盘漏斗和趋势观察池找明日线索。',
+      prompt: '做一次美股收盘机会筛选：读取最新美股收盘漏斗选股（screen_stocks market=us，含买点确认候选与趋势观察池），按威科夫量价证据强弱列出下一交易日值得观察的美股标的，并给出触发条件、参考支撑和失效条件。',
+    },
+    {
+      ...SCENARIOS[3]!,
+      description: '回看美股大盘、美股形态复盘与持仓。',
+      prompt: '做一次美股收盘复盘：先看美股三大指数（SPY.US / QQQ.US / IWM.US）表现，再结合最新美股收盘漏斗候选、近期美股威科夫形态复盘（各触发信号的 T+N 表现）以及我的美股持仓，总结美股强弱和下一交易日最需要盯的 3 件事。',
+    },
+  ]
+}
+
+export function getShortcutsForMarket(market: DeskMarket): DeskShortcut[] {
+  if (market === 'cn') return SHORTCUTS
+  return [
+    {
+      ...SHORTCUTS[0]!,
+      description: 'SPY / QQQ / IWM 量价结构与美股风险。',
+      prompt: '查看美股大盘水温（SPY.US、QQQ.US、IWM.US 近期量价与相对强弱），告诉我当前美股市场环境、风险级别和仓位倾向。',
+    },
+    {
+      ...SHORTCUTS[1]!,
+      prompt: '查看我的持仓（重点聚焦美股持仓），按“需要处理、继续观察、暂不操作”分组，给出每只票的风险点和下一步。',
+    },
+    {
+      ...SHORTCUTS[2]!,
+      prompt: '运行美股漏斗选股（screen_stocks market=us），把结果按分数、形态阶段和证据强弱排序，并告诉我最值得盯的前 5 只美股（含触发条件与参考支撑位）。',
+    },
+    {
+      ...SHORTCUTS[3]!,
+      prompt: '读取最近美股威科夫形态复盘，查看近期入选美股候选在 T+1 到 T+5 的真实表现，挑出表现最稳和走弱的典型标的做对比分析。',
+    },
+    {
+      ...SHORTCUTS[4]!,
+      prompt: '读取美股信号归因与形态复盘，按不同威科夫触发形态（Spring、Effort vs Result、LPS、SOS）汇总近期美股入选数量和 T+N 平均涨跌，用通俗易懂的语言解释哪些信号近期更有效。',
+    },
+  ]
+}
 
 export function chatPromptSuggestions(t: (key: TranslationKey) => string): string[] {
   return [

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Compass,
   Gauge,
@@ -8,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { usePreferences } from '@/lib/preferences'
-import { SCENARIOS, SHORTCUTS, chatPromptSuggestions, type DeskScenario, type DeskShortcut } from './dashboard-config'
+import { getScenariosForMarket, getShortcutsForMarket, chatPromptSuggestions, type DeskMarket, type DeskScenario, type DeskShortcut } from './dashboard-config'
 import type { RunRecord } from './types'
 
 export function ReadingRoomDashboard({
@@ -20,30 +21,56 @@ export function ReadingRoomDashboard({
   onOpenRecord: (messageId: string) => void
   onStart: (value: string) => void
 }) {
+  const [market, setMarket] = useState<DeskMarket>('cn')
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-6 animate-fade-in-up">
-      <ReadingRoomHero recordCount={runRecords.length} />
-      <ScenarioPanel onStart={onStart} />
-      <ShortcutPanel onStart={onStart} />
+      <ReadingRoomHero recordCount={runRecords.length} market={market} onMarketChange={setMarket} />
+      <ScenarioPanel market={market} onStart={onStart} />
+      <ShortcutPanel market={market} onStart={onStart} />
       <CompactRunRecords records={runRecords} onOpenRecord={onOpenRecord} />
       <PromptPanel onStart={onStart} />
     </div>
   )
 }
 
-function ReadingRoomHero({ recordCount }: { recordCount: number }) {
+function ReadingRoomHero({
+  recordCount,
+  market,
+  onMarketChange,
+}: {
+  recordCount: number
+  market: DeskMarket
+  onMarketChange: (m: DeskMarket) => void
+}) {
   const { t } = usePreferences()
   return (
     <section className="rounded-2xl border border-border bg-gradient-to-br from-indigo-500/5 via-primary/5 to-transparent p-5 shadow-sm">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-xl">
-          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[10px] font-bold text-primary uppercase tracking-wider">
-            <Compass size={11} />
-            Reading Desk
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 border border-primary/20 px-2.5 py-1 text-[10px] font-bold text-primary uppercase tracking-wider">
+              <Compass size={11} />
+              Reading Desk
+            </div>
+            <div className="inline-flex rounded-full border border-border bg-background/80 p-0.5 text-xs">
+              {([['cn', 'A股'], ['us', '美股']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onMarketChange(key)}
+                  aria-pressed={market === key}
+                  className={`rounded-full px-3 py-0.5 font-semibold transition-colors cursor-pointer ${
+                    market === key ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-          <h2 className="text-xl font-bold text-foreground">{t('chat.title')}</h2>
+          <h2 className="text-xl font-bold text-foreground">{t('chat.title')} · {market === 'cn' ? 'A股' : '美股'}</h2>
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            {t('chat.emptyTitle')}。先定市场先验，再把持仓、候选、尾盘和归因串成一张当日操作清单。
+            {t('chat.emptyTitle')}。先定{market === 'cn' ? 'A股' : '美股'}市场先验，再把持仓、候选、形态复盘和归因串成一张当日操作清单。
           </p>
         </div>
         <div className="grid min-w-0 grid-cols-3 gap-2 lg:min-w-[280px] rounded-xl border border-border/50 bg-background/50 p-2 text-center shadow-inner">
@@ -111,35 +138,37 @@ function RecordToolLabels({ labels }: { labels: string[] }) {
   )
 }
 
-function ScenarioPanel({ onStart }: { onStart: (value: string) => void }) {
+function ScenarioPanel({ market, onStart }: { market: DeskMarket; onStart: (value: string) => void }) {
+  const scenarios = getScenariosForMarket(market)
   return (
     <section className="rounded-2xl border border-border bg-card/45 p-5 shadow-sm">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold">今日读盘场景</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">盘前、盘中、尾盘、复盘都能一键开局。</p>
+          <h3 className="text-sm font-bold">今日{market === 'cn' ? 'A股' : '美股'}读盘场景</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">盘前、盘中、收盘、复盘都能一键开局。</p>
         </div>
         <Sparkles size={15} className="shrink-0 text-muted-foreground/80" />
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        {SCENARIOS.map((scenario) => <ScenarioButton key={scenario.id} scenario={scenario} onStart={onStart} />)}
+        {scenarios.map((scenario) => <ScenarioButton key={scenario.id} scenario={scenario} onStart={onStart} />)}
       </div>
     </section>
   )
 }
 
-function ShortcutPanel({ onStart }: { onStart: (value: string) => void }) {
+function ShortcutPanel({ market, onStart }: { market: DeskMarket; onStart: (value: string) => void }) {
+  const shortcuts = getShortcutsForMarket(market)
   return (
     <section className="rounded-2xl border border-border bg-card/45 p-5 shadow-sm">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-bold">情报入口</h3>
+          <h3 className="text-sm font-bold">{market === 'cn' ? 'A股' : '美股'}情报入口</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">这些入口会直接调用读盘室工具，不只是一句静态提示。</p>
         </div>
         <Gauge size={15} className="text-muted-foreground/80" />
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-        {SHORTCUTS.map((shortcut) => <ShortcutButton key={shortcut.title} shortcut={shortcut} onStart={onStart} />)}
+        {shortcuts.map((shortcut) => <ShortcutButton key={shortcut.title} shortcut={shortcut} onStart={onStart} />)}
       </div>
     </section>
   )

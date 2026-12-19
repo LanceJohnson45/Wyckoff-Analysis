@@ -60,7 +60,7 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="/portfolio" element={<PortfolioPage />} />
                   <Route path="/shadow" element={<ShadowPage />} />
                   <Route path="/tracking" element={personal ? <ScreenReview /> : <TrackingPage />} />
-                  <Route path="/attribution" element={personal ? <ScreenReview grouped /> : <AttributionPage />} />
+                  <Route path="/attribution" element={<AttributionPage />} />
                   <Route path="/analysis" element={<AnalysisPage />} />
                   <Route path="/battle" element={<StockBattlePage />} />
                   <Route path="/history" element={<HistoryPage />} />

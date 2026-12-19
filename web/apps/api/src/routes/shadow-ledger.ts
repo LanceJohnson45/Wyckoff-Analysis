@@ -14,8 +14,13 @@ export const shadowLedgerRoutes = new Hono<{ Bindings: Env }>()
 shadowLedgerRoutes.get('/', async (c) => {
   const asOf = c.req.query('asOf') || undefined
   try {
-    const tier = await resolveShadowTier(c.env, c.req.header('Authorization'))
-    const snapshot = await loadShadowSnapshot(createAdminSupabase(c.env) as unknown as ShadowAdminClient)
+    const authHeader = c.req.header('Authorization')
+    const tier = await resolveShadowTier(c.env, authHeader)
+    // 自建本地 PostgREST 模式下没有 SUPABASE_SERVICE_ROLE_KEY，使用用户 JWT 客户端读取 owner_only RLS 下的 shadow_* 表
+    const client = c.env.SUPABASE_SERVICE_ROLE_KEY
+      ? createAdminSupabase(c.env)
+      : (authHeader?.startsWith('Bearer ') ? createUserSupabase(c.env, authHeader.slice(7).trim()) : createAdminSupabase(c.env))
+    const snapshot = await loadShadowSnapshot(client as unknown as ShadowAdminClient)
     return c.json(buildShadowLedgerPayload(snapshot, tier, asOf))
   } catch (error) {
     return shadowLedgerError(c, error)

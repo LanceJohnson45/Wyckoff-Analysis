@@ -731,14 +731,17 @@ export async function execViewPortfolio(deps: ToolDeps, userId: string): Promise
   ].join('\n')
 }
 
-export async function execMarketOverview(deps: ToolDeps): Promise<string> {
+export async function execMarketOverview(deps: ToolDeps, market: 'cn' | 'us' = 'cn'): Promise<string> {
+  if (market === 'us') {
+    return (await execMarketOverviewFromBars(deps, 'us')) ?? '暂无最新美股大盘行情数据'
+  }
   const { data } = await deps.supabase
     .from('market_signal_daily')
     .select('*')
     .order('trade_date', { ascending: false })
     .limit(3)
 
-  if (!data || data.length === 0) return (await execMarketOverviewFromBars(deps)) ?? '暂无最新市场信号数据'
+  if (!data || data.length === 0) return (await execMarketOverviewFromBars(deps, 'cn')) ?? '暂无最新市场信号数据'
 
   const merged: Record<string, unknown> = { ...data[0] }
   for (const row of data) {
@@ -789,14 +792,21 @@ const OVERVIEW_INDEXES: Array<{ code: string; name: string }> = [
   { code: '000016.SH', name: '上证50' }, { code: '000905.SH', name: '中证500' },
 ]
 
+const US_OVERVIEW_INDEXES: Array<{ code: string; name: string }> = [
+  { code: 'SPY.US', name: '标普500(SPY)' },
+  { code: 'QQQ.US', name: '纳指100(QQQ)' },
+  { code: 'IWM.US', name: '罗素2000(IWM)' },
+]
+
 /** market_signal_daily 无数据时，用行情库指数日线与全市场涨跌家数兜底，并写明缺失项。 */
-async function execMarketOverviewFromBars(deps: ToolDeps): Promise<string | null> {
+async function execMarketOverviewFromBars(deps: ToolDeps, market: 'cn' | 'us' = 'cn'): Promise<string | null> {
   if (!deps.market) return null
-  const bars = await deps.market(OVERVIEW_INDEXES.map(i => i.code), 21, true).catch(() => ({} as Record<string, KlineRow[]>))
+  const indexes = market === 'us' ? US_OVERVIEW_INDEXES : OVERVIEW_INDEXES
+  const bars = await deps.market(indexes.map(i => i.code), 21, true).catch(() => ({} as Record<string, KlineRow[]>))
   const lines: string[] = []
   const missing: string[] = []
   let day = ''
-  for (const { code, name } of OVERVIEW_INDEXES) {
+  for (const { code, name } of indexes) {
     const rows = bars[code] ?? []
     const last = rows[rows.length - 1]
     const prev = rows[rows.length - 2]
@@ -807,25 +817,33 @@ async function execMarketOverviewFromBars(deps: ToolDeps): Promise<string | null
     const ratio = avg20 > 0 ? last.volume / avg20 : 0
     lines.push(`${name}：${last.close.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)，量比(对前${rows.length - 1}日均量) ${ratio.toFixed(2)}，日期 ${last.date}`)
   }
-  const breadth = await deps.market.breadth?.().catch(() => null)
+  const breadth = market === 'cn' ? await deps.market.breadth?.().catch(() => null) : null
   if (lines.length === 0 && !breadth) return null
-  const out = ['市场信号表暂无记录，以下直接取自行情库日线（非 regime 判定）：', day ? `数据日期：${day}` : '', ...lines]
-  if (breadth) {
-    out.push(`市场广度(${breadth.date}，样本${breadth.total}只)：上涨 ${breadth.up} / 下跌 ${breadth.down} / 平 ${breadth.flat}；涨超5% ${breadth.up5} 只，跌超5% ${breadth.down5} 只`)
-  } else {
-    out.push('市场广度：行情库暂无足量个股日线，涨跌家数缺失，不要据此推断全市场广度。')
+  const header = market === 'us'
+    ? '美股主要指数行情（直接取自本地行情库日线）：'
+    : '市场信号表暂无记录，以下直接取自行情库日线（非 regime 判定）：'
+  const out = [header, day ? `数据日期：${day}` : '', ...lines]
+  if (market === 'cn') {
+    if (breadth) {
+      out.push(`市场广度(${breadth.date}，样本${breadth.total}只)：上涨 ${breadth.up} / 下跌 ${breadth.down} / 平 ${breadth.flat}；涨超5% ${breadth.up5} 只，跌超5% ${breadth.down5} 只`)
+    } else {
+      out.push('市场广度：行情库暂无足量个股日线，涨跌家数缺失，不要据此推断全市场广度。')
+    }
   }
   if (missing.length) out.push(`缺失指数：${missing.join('、')}`)
   return out.filter(Boolean).join('\n')
 }
 
-type MarketIndexKey = 'sse' | 'csi300' | 'szse' | 'chinext'
+type MarketIndexKey = 'sse' | 'csi300' | 'szse' | 'chinext' | 'spy' | 'qqq' | 'iwm'
 
 const MARKET_INDEXES: Record<MarketIndexKey, { code: string; name: string }> = {
   sse: { code: '000001.SH', name: '上证指数' },
   csi300: { code: '000300.SH', name: '沪深300' },
   szse: { code: '399001.SZ', name: '深证成指' },
   chinext: { code: '399006.SZ', name: '创业板指' },
+  spy: { code: 'SPY.US', name: '标普500(SPY)' },
+  qqq: { code: 'QQQ.US', name: '纳指100(QQQ)' },
+  iwm: { code: 'IWM.US', name: '罗素2000(IWM)' },
 }
 
 export async function execMarketHistory(
@@ -844,7 +862,7 @@ export async function execMarketHistory(
     ? (await deps.market([target.code], fetchDays, true))[target.code] ?? []
     : await fetchKlineViaTickFlow(deps, target.code, key!, fetchDays)
   if (rows.length === 0) return `无法获取 ${target.name} 过去 ${requestedDays} 个交易日K线。`
-  const digest = buildMarketHistoryDigest(target.name, rows.slice(-requestedDays))
+  const digest = buildMarketHistoryDigest(target.name, rows.slice(-requestedDays), Boolean(deps.market))
   const result = await deps.generateText({
     model: model as Parameters<typeof GenerateTextFn>[0]['model'],
     system: '你是威科夫大盘量价分析师。基于指数历史OHLCV，判断过去一段时间的大盘阶段、供需关系、量价背离、关键支撑压力与当前市场位置。不得只引用当天水温，不得编造数据。',
@@ -853,7 +871,7 @@ export async function execMarketHistory(
   return result.text || digest
 }
 
-function buildMarketHistoryDigest(name: string, rows: KlineRow[]): string {
+function buildMarketHistoryDigest(name: string, rows: KlineRow[], fromLocalDb = false): string {
   const last = rows[rows.length - 1]!
   const first = rows[0]!
   const avg = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / Math.max(values.length, 1)
@@ -869,7 +887,7 @@ function buildMarketHistoryDigest(name: string, rows: KlineRow[]): string {
   ].join(','))
   return [
     `指数：${name}`,
-    '数据来源：TickFlow 日线K线',
+    fromLocalDb ? '数据来源：本地行情库日线K线' : '数据来源：TickFlow 日线K线',
     `样本：最近${rows.length}个交易日，${first.date} 至 ${last.date}`,
     `区间涨跌：${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%，区间高点 ${high.toFixed(2)}，低点 ${low.toFixed(2)}，当前区间位置 ${closePos.toFixed(1)}%`,
     `近5日均量 ${vol5.toFixed(0)}，近20日均量 ${vol20.toFixed(0)}，量比(5/20) ${(vol5 / (vol20 || 1)).toFixed(2)}`,
@@ -1030,6 +1048,20 @@ function jsonMapOrNull(value: unknown): Record<string, unknown> | null {
 }
 
 export async function execQueryAttribution(deps: ToolDeps, limit: number): Promise<string> {
+  const { data } = await deps.supabase
+    .from('strategy_attribution_reports')
+    .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')
+    .eq('market', 'cn')
+    .order('report_date', { ascending: false })
+    .limit(Math.max(Math.trunc(limit) || 1, 1))
+
+  if (data && data.length > 0) {
+    const latestDate = String(data[0]!.report_date || '')
+    const freshness = dataFreshnessNote(latestDate, '策略归因')
+    const body = data.map(formatAttributionReport).join('\n\n---\n\n')
+    return freshness ? `${freshness}\n\n${body}` : body
+  }
+
   if (deps.patternReview) {
     const [cn, us] = await Promise.all([
       deps.patternReview('cn').catch(() => null),
@@ -1038,24 +1070,12 @@ export async function execQueryAttribution(deps: ToolDeps, limit: number): Promi
     const sections = [cn && formatLocalPatternAttribution('A股', cn), us && formatLocalPatternAttribution('美股', us)].filter(Boolean)
     if (sections.length) return sections.join('\n\n---\n\n')
   }
-  const { data } = await deps.supabase
-    .from('strategy_attribution_reports')
-    .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')
-    .eq('market', 'cn')
-    .order('report_date', { ascending: false })
-    .limit(Math.max(Math.trunc(limit) || 1, 1))
 
-  if (!data || data.length === 0) {
-    // RLS 对非会员返回空行，和「还没有报告」同形：已知不是会员就不能让模型说成暂无数据。
-    if (deps.isPlanetMember === false) {
-      return membershipRequiredText('策略归因报告')
-    }
-    return '暂无策略归因报告；Web 只读取远端 strategy_attribution_reports，本地 --no-write 报告请用 CLI/MCP 的 query_history(source="attribution") 查看。'
+  // RLS 对非会员返回空行，和「还没有报告」同形：已知不是会员就不能让模型说成暂无数据。
+  if (deps.isPlanetMember === false) {
+    return membershipRequiredText('策略归因报告')
   }
-  const latestDate = String(data[0]!.report_date || '')
-  const freshness = dataFreshnessNote(latestDate, '策略归因')
-  const body = data.map(formatAttributionReport).join('\n\n---\n\n')
-  return freshness ? `${freshness}\n\n${body}` : body
+  return '暂无策略归因报告；Web 只读取远端 strategy_attribution_reports，本地 --no-write 报告请用 CLI/MCP 的 query_history(source="attribution") 查看。'
 }
 
 function formatLocalPatternAttribution(
