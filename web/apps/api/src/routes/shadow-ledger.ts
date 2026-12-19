@@ -13,7 +13,8 @@ export const shadowLedgerRoutes = new Hono<{ Bindings: Env }>()
 
 shadowLedgerRoutes.get('/', async (c) => {
   const asOf = c.req.query('asOf') || undefined
-  const market = c.req.query('market') === 'us' ? 'us' : 'cn'
+  const rawMarket = c.req.query('market')
+  const market = rawMarket === 'us' ? 'us' : rawMarket === 'martin_us' ? 'martin_us' : 'cn'
   try {
     const authHeader = c.req.header('Authorization')
     const tier = await resolveShadowTier(c.env, authHeader)

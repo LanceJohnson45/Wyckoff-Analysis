@@ -33,6 +33,7 @@ const RemotePage = lazy(() => import('@/routes/remote').then(m => ({ default: m.
 const PortfolioPage = lazy(() => import('@/routes/portfolio').then(m => ({ default: m.PortfolioPage })))
 const ScreenReview = lazy(() => import('@/features/reading-room/screen-review'))
 const TrackingPage = lazy(() => import('@/routes/tracking').then(m => ({ default: m.TrackingPage })))
+const MartinPage = lazy(() => import('@/routes/martin').then(m => ({ default: m.MartinPage })))
 const AttributionPage = lazy(() => import('@/routes/attribution').then(m => ({ default: m.AttributionPage })))
 const SettingsPage = lazy(() => import('@/routes/settings').then(m => ({ default: m.SettingsPage })))
 const AnalysisPage = lazy(() => import('@/routes/analysis').then(m => ({ default: m.AnalysisPage })))
@@ -70,6 +71,7 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="/portfolio" element={<PortfolioPage />} />
                   <Route path="/shadow" element={<ShadowPage />} />
                   <Route path="/tracking" element={personal ? <ScreenReview /> : <TrackingPage />} />
+                  <Route path="/martin" element={<MartinPage />} />
                   <Route path="/attribution" element={<AttributionPage />} />
                   <Route path="/analysis" element={<AnalysisPage />} />
                   <Route path="/battle" element={<StockBattlePage />} />

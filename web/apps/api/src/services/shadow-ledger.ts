@@ -1,9 +1,12 @@
 export const SHADOW_ACCOUNT_ID = 'USER_SHADOW:e66942b7-be66-46fe-95ed-ebc7f3b47928'
 export const SHADOW_ACCOUNT_ID_US = 'USER_SHADOW:us:e66942b7-be66-46fe-95ed-ebc7f3b47928'
-export type ShadowMarket = 'cn' | 'us'
+export const SHADOW_ACCOUNT_ID_MARTIN_US = 'USER_SHADOW:martin_us:e66942b7-be66-46fe-95ed-ebc7f3b47928'
+export type ShadowMarket = 'cn' | 'us' | 'martin_us'
 
 export function shadowAccountIdForMarket(market: ShadowMarket = 'cn'): string {
-  return market === 'us' ? SHADOW_ACCOUNT_ID_US : SHADOW_ACCOUNT_ID
+  if (market === 'us') return SHADOW_ACCOUNT_ID_US
+  if (market === 'martin_us') return SHADOW_ACCOUNT_ID_MARTIN_US
+  return SHADOW_ACCOUNT_ID
 }
 export const SHADOW_DISCLAIMER = '策略按威科夫漏斗跑纸面账；非投资建议'
 

@@ -1,4 +1,4 @@
-import { MessageSquare, Briefcase, TrendingUp, Settings, BarChart3, FileDown, Crown, Swords, History, Microscope, BookOpen, Ruler, type LucideIcon } from 'lucide-react'
+import { MessageSquare, Briefcase, TrendingUp, Settings, BarChart3, FileDown, Crown, Swords, History, Microscope, BookOpen, Ruler, Target, type LucideIcon } from 'lucide-react'
 import type { TranslationKey } from '@/lib/preferences'
 
 export interface AppNavItem {
@@ -35,6 +35,7 @@ export const APP_NAV_GROUPS = [
     items: [
       { to: '/shadow', icon: BookOpen, labelKey: 'nav.shadow' },
       { to: '/tracking', icon: TrendingUp, labelKey: 'nav.tracking' },
+      { to: '/martin', icon: Target, labelKey: 'nav.martin' },
       { to: '/attribution', icon: Microscope, labelKey: 'nav.attribution' },
     ],
   },

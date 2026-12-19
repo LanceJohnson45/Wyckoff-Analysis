@@ -21,7 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 
 type JsonMap = Record<string, unknown>
 
-interface AttributionReport {
+export interface AttributionReport {
   report_date: string
   market: string
   window_start: string
@@ -305,7 +305,7 @@ function ActiveParametersCard({ market }: { market: 'cn' | 'us' }) {
   )
 }
 
-function ReportView({ report }: { report: AttributionReport }) {
+export function ReportView({ report }: { report: AttributionReport }) {
   const signalRows = useMemo(() => flattenSignalStats(report.signal_stats_json), [report.signal_stats_json])
   const candidateShadowRows = useMemo(
     () => flattenCandidateShadowStats(report.score_bucket_stats_json),
