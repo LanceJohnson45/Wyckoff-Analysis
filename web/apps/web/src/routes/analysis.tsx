@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { Loader2, Play } from 'lucide-react'
+import { Database, Loader2, Sparkles } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
 import { loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-stream'
@@ -53,15 +53,25 @@ export function AnalysisPage() {
   const runner = useAnalysisRunner(search, prerequisites.setHasModelConfig)
   useAnalysisHistory(user?.id, runner.result)
   const navigate = useNavigate()
-  const disabled = runner.loading || !search.symbol.trim() || prerequisites.checkingConfig || !prerequisites.hasModelConfig || !prerequisites.hasDataSource
+  const disabledFetch = runner.loading || !search.symbol.trim() || prerequisites.checkingConfig || !prerequisites.hasDataSource
+  const disabledAI = disabledFetch || !prerequisites.hasModelConfig
 
   return (
     <div className="flex min-h-full min-w-0 flex-col p-3 [overflow-wrap:anywhere] sm:h-full sm:min-h-0 sm:overflow-hidden sm:px-6 sm:py-5">
       <div className="shrink-0 border-b border-border/70 pb-4">
         <h1 className="mb-4 text-xl font-semibold">{t('analysis.title')}</h1>
         <MissingConfigBanner prerequisites={prerequisites} />
-        <SearchForm search={search} loading={runner.loading} disabled={disabled} onAnalyze={runner.handleAnalyze} onClearError={() => runner.setError('')} />
-        <EventRiskBanner symbol={runner.result?.symbol || search.symbol} />
+        <SearchForm
+          search={search}
+          loading={runner.loading}
+          step={runner.step}
+          disabledFetch={disabledFetch}
+          disabledAI={disabledAI}
+          onFetchInfo={runner.handleFetchInfo}
+          onRunAI={runner.handleRunAI}
+          onClearError={() => runner.setError('')}
+        />
+        <EventRiskBanner symbol={runner.result?.symbol || runner.earlyKline?.symbol || search.symbol} />
         {runner.error && <div className="mt-3 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">{runner.error}</div>}
       </div>
       <AnalysisContent
@@ -150,8 +160,11 @@ interface AnalysisRunnerState {
   modelStatus: LLMStreamStatus | null
   earlyKline: { data: KlineRow[]; symbol: string; name: string; dataQuality: KlineDataQuality; valueSnapshot: ValueSnapshot; contextPack: AnalysisContextPack } | null
   setError: Dispatch<SetStateAction<string>>
-  handleAnalyze: () => void
+  handleFetchInfo: () => void
+  handleRunAI: () => void
 }
+
+type LoadedStockInfo = NonNullable<AnalysisRunnerState['earlyKline']>
 
 function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dispatch<SetStateAction<boolean>>): AnalysisRunnerState {
   const user = useAuthStore((s) => s.user)
@@ -162,12 +175,27 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
   const [step, setStep] = useState<AnalysisStep | null>(null)
   const [streamingReport, setStreamingReport] = useState('')
   const [modelStatus, setModelStatus] = useState<LLMStreamStatus | null>(null)
-  const [earlyKline, setEarlyKline] = useState<{ data: KlineRow[]; symbol: string; name: string; dataQuality: KlineDataQuality; valueSnapshot: ValueSnapshot; contextPack: AnalysisContextPack } | null>(null)
+  const [earlyKline, setEarlyKline] = useState<LoadedStockInfo | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const streamBuf = useRef('')
   const flushTimer = useRef<ReturnType<typeof setTimeout> | 0>(0)
 
-  async function handleAnalyze() {
+  async function loadStockInfo(userId: string, resolved: NonNullable<Awaited<ReturnType<typeof resolveAnalysisCode>>>): Promise<LoadedStockInfo> {
+    setStep('kline')
+    const dataKeys = await getUserDataKeys(userId)
+    const [klineData, valueSnapshot] = await Promise.all([
+      fetchKlineWithQuality(resolved.code, dataKeys, userId),
+      fetchValueSnapshot(resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
+    ])
+    if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
+    const name = resolved.stock?.name || resolved.code
+    const contextPack = buildStockAnalysisContextPack({ symbol: resolved.code, name, kline: klineData.data, dataQuality: klineData.quality, valueSnapshot })
+    const loaded: LoadedStockInfo = { data: klineData.data, symbol: resolved.code, name, dataQuality: klineData.quality, valueSnapshot, contextPack }
+    setEarlyKline(loaded)
+    return loaded
+  }
+
+  async function handleFetchInfo() {
     const userId = user?.id
     if (!userId) { setError(t('chat.requestFailed')); return }
     setStep('resolve')
@@ -175,47 +203,60 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
     if (!resolved) { setError(t('analysis.invalidStockCode')); setStep(null); return }
     const abort = startAnalysisRequest(abortRef, search, resolved, setError, setLoading, setResult, setStreamingReport, setEarlyKline, setModelStatus)
     try {
-      const [configs, dataKeys] = await Promise.all([loadLLMConfigCandidates(userId, 'analysis'), getUserDataKeys(userId)])
-      const config = configs[0]
-      setHasModelConfig(Boolean(config))
-      if (!config) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
-      setStep('kline')
-      const [klineData, valueSnapshot] = await Promise.all([
-        fetchKlineWithQuality(resolved.code, dataKeys, userId),
-        fetchValueSnapshot(resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
-      ])
-      if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
-      const name = resolved.stock?.name || resolved.code
-      const contextPack = buildStockAnalysisContextPack({ symbol: resolved.code, name, kline: klineData.data, dataQuality: klineData.quality, valueSnapshot })
-      setEarlyKline({ data: klineData.data, symbol: resolved.code, name, dataQuality: klineData.quality, valueSnapshot, contextPack })
-      setStep('llm'); streamBuf.current = ''
-      const onDelta = (chunk: string) => { streamBuf.current += chunk; scheduleStreamFlush(streamBuf, flushTimer, setStreamingReport) }
-      const report = await callLLM(configs, resolved.code, name, buildKlinePayload(klineData.data, klineData.quality, contextPack), valueSnapshot, abort.signal, onDelta, setModelStatus)
-      clearStreamFlush(flushTimer)
-      if (abort.signal.aborted) return
-      setStreamingReport(report)
-      const inputSnapshotHash = calculateInputSnapshotHash(resolved.code, klineData.data, valueSnapshot)
-      const valueTrace = valueTraceMeta(valueSnapshot)
-      const meta = {
-        inputSnapshotHash,
-        promptVersion: 'wyckoff-prompt-v2.1',
-        model: config?.model || 'unknown',
-        generatedAt: new Date().toISOString(),
-        valueSource: valueSnapshot.source,
-        reportDate: valueSnapshot.metrics?.period_end || valueSnapshot.metrics?.announce_date || 'unknown',
-        valueRulesetVersion: valueTrace.rulesetVersion,
-        valueDataQuality: valueTrace.dataQuality,
-        valueRuleCodes: valueTrace.ruleCodes,
-        klineRows: klineData.data.length,
-      }
-      setResult({ report, symbol: resolved.code, name, klineData: klineData.data, dataQuality: klineData.quality, valueSnapshot, contextPack, meta })
+      await loadStockInfo(userId, resolved)
     } catch (err) {
       if (abort.signal.aborted) return
       setError(err instanceof Error ? err.message : t('analysis.failed'))
     } finally { clearStreamFlush(flushTimer); setLoading(false); setStep(null) }
   }
 
-  return { loading, result, error, step, streamingReport, modelStatus, earlyKline, setError, handleAnalyze }
+  async function handleRunAI() {
+    const userId = user?.id
+    if (!userId) { setError(t('chat.requestFailed')); return }
+    setStep('resolve')
+    const resolved = await resolveAnalysisCode(search.symbol, search.selectedStock)
+    if (!resolved) { setError(t('analysis.invalidStockCode')); setStep(null); return }
+    const canReuse = earlyKline && earlyKline.symbol === resolved.code && earlyKline.data.length > 0
+    const abort = new AbortController()
+    abortRef.current?.abort()
+    abortRef.current = abort
+    setError(''); setLoading(true); setResult(null); setStreamingReport(''); setModelStatus(null)
+    if (!canReuse) setEarlyKline(null)
+    search.setSymbol(resolved.code); search.setSelectedStock(resolved.stock); search.setSearchOpen(false)
+    try {
+      const configs = await loadLLMConfigCandidates(userId, 'analysis')
+      const config = configs[0]
+      setHasModelConfig(Boolean(config))
+      if (!config) throw new Error(t('analysis.missingPrefix', { items: t('analysis.modelRequirement') }))
+      const info = canReuse ? earlyKline : await loadStockInfo(userId, resolved)
+      setStep('llm'); streamBuf.current = ''
+      const onDelta = (chunk: string) => { streamBuf.current += chunk; scheduleStreamFlush(streamBuf, flushTimer, setStreamingReport) }
+      const report = await callLLM(configs, info.symbol, info.name, buildKlinePayload(info.data, info.dataQuality, info.contextPack), info.valueSnapshot, abort.signal, onDelta, setModelStatus)
+      clearStreamFlush(flushTimer)
+      if (abort.signal.aborted) return
+      setStreamingReport(report)
+      const inputSnapshotHash = calculateInputSnapshotHash(info.symbol, info.data, info.valueSnapshot)
+      const valueTrace = valueTraceMeta(info.valueSnapshot)
+      const meta = {
+        inputSnapshotHash,
+        promptVersion: 'wyckoff-prompt-v2.1',
+        model: config?.model || 'unknown',
+        generatedAt: new Date().toISOString(),
+        valueSource: info.valueSnapshot.source,
+        reportDate: info.valueSnapshot.metrics?.period_end || info.valueSnapshot.metrics?.announce_date || 'unknown',
+        valueRulesetVersion: valueTrace.rulesetVersion,
+        valueDataQuality: valueTrace.dataQuality,
+        valueRuleCodes: valueTrace.ruleCodes,
+        klineRows: info.data.length,
+      }
+      setResult({ report, symbol: info.symbol, name: info.name, klineData: info.data, dataQuality: info.dataQuality, valueSnapshot: info.valueSnapshot, contextPack: info.contextPack, meta })
+    } catch (err) {
+      if (abort.signal.aborted) return
+      setError(err instanceof Error ? err.message : t('analysis.failed'))
+    } finally { clearStreamFlush(flushTimer); setLoading(false); setStep(null) }
+  }
+
+  return { loading, result, error, step, streamingReport, modelStatus, earlyKline, setError, handleFetchInfo, handleRunAI }
 }
 
 function startAnalysisRequest(
@@ -262,32 +303,52 @@ function MissingConfigBanner({ prerequisites }: { prerequisites: Prerequisites }
 function SearchForm({
   search,
   loading,
-  disabled,
-  onAnalyze,
+  step,
+  disabledFetch,
+  disabledAI,
+  onFetchInfo,
+  onRunAI,
   onClearError,
 }: {
   search: StockSearchController
   loading: boolean
-  disabled: boolean
-  onAnalyze: () => void
+  step: AnalysisStep | null
+  disabledFetch: boolean
+  disabledAI: boolean
+  onFetchInfo: () => void
+  onRunAI: () => void
   onClearError: () => void
 }) {
   const { t } = usePreferences()
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 w-full sm:flex-1 lg:max-w-3xl">
           <StockSearchBox
             search={search}
-            onSubmit={onAnalyze}
+            onSubmit={onFetchInfo}
             onClearError={onClearError}
             placeholder={t('analysis.searchPlaceholder')}
             listboxId="analysis-stock-search"
           />
         </div>
-        <button onClick={onAnalyze} disabled={disabled} className="flex h-10 shrink-0 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
-          {loading ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
-          {loading ? t('analysis.analyzing') : t('analysis.start')}
+        <button
+          type="button"
+          onClick={onFetchInfo}
+          disabled={disabledFetch}
+          className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+        >
+          {loading && step !== 'llm' ? <Loader2 size={16} className="animate-spin" /> : <Database size={16} />}
+          {loading && step !== 'llm' ? '提取中...' : '提取信息'}
+        </button>
+        <button
+          type="button"
+          onClick={onRunAI}
+          disabled={disabledAI}
+          className="flex h-10 shrink-0 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50"
+        >
+          {loading && step === 'llm' ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+          {loading && step === 'llm' ? t('analysis.analyzing') : 'AI 分析'}
         </button>
       </div>
       <p className="text-xs text-muted-foreground">
@@ -300,7 +361,7 @@ function SearchForm({
 
 function AnalysisContent({ runner, onAskAboutRange }: { runner: AnalysisRunnerState; onAskAboutRange: (start: string, end: string) => void }) {
   const { result, loading, step, streamingReport, modelStatus, earlyKline } = runner
-  if (!result && !loading) return <EmptyAnalysisState />
+  if (!result && !earlyKline && !loading) return <EmptyAnalysisState />
 
   const kline = result?.klineData ?? earlyKline?.data
   const symbol = result?.symbol ?? earlyKline?.symbol
