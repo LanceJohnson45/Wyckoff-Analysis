@@ -8,6 +8,7 @@ import { AppLayout } from '@/routes/layout'
 import { LoginPage } from '@/routes/login'
 const personal = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
 const ChatPage = lazy(() => import('@/routes/chat').then(m => ({ default: m.ChatPage })))
+const DailyNewsPage = lazy(() => import('@/routes/daily-news').then(m => ({ default: m.DailyNewsPage })))
 import { WyckoffLoading } from '@/components/loading'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppUpdateGate } from '@/components/app-update-gate'
@@ -68,6 +69,7 @@ createRoot(document.getElementById('root')!).render(
                   {personal && <Route path="/fib" element={<FibonacciPage />} />}
                   <Route index element={<Navigate to="/chat" replace />} />
                   <Route path="/chat" element={<ChatPage />} />
+                  <Route path="/daily-news" element={<DailyNewsPage />} />
                   <Route path="/portfolio" element={<PortfolioPage />} />
                   <Route path="/shadow" element={<ShadowPage />} />
                   <Route path="/tracking" element={personal ? <ScreenReview /> : <TrackingPage />} />

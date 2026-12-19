@@ -9,6 +9,7 @@ const THEME_STORAGE_KEY = 'wyckoff.theme'
 const ZH = {
   'app.subtitle': '智能投研助手',
   'nav.chat': '读盘室',
+  'nav.dailyNews': '每日资讯',
   'nav.analysis': '单股分析',
   'nav.fib': '斐波那契画线',
   'nav.battle': '多股对抗',
@@ -513,6 +514,7 @@ const ZH = {
 const EN: Record<keyof typeof ZH, string> = {
   'app.subtitle': 'Intelligent research assistant',
   'nav.chat': 'Reading Room',
+  'nav.dailyNews': 'Daily News',
   'nav.analysis': 'Stock Analysis',
   'nav.fib': 'Fibonacci',
   'nav.battle': 'Stock Battle',

@@ -4,6 +4,7 @@ import { env } from 'node:process'
 import { app, type Env } from './index'
 import { createMarketReader } from './services/market-reader'
 import { marketRoutes, readPatternReview, readScreenReport } from './routes/market'
+import { dailyNewsRoutes } from './routes/daily-news'
 import { newsEventsRoutes } from './routes/news-events'
 import { publicModelFetch } from './services/public-model-fetch'
 import { reportRoutes } from './routes/model-report'
@@ -12,6 +13,7 @@ app.route('/api/reports', reportRoutes)
 
 app.route('/api/market', marketRoutes)
 app.route('/api/news-events', newsEventsRoutes)
+app.route('/api/daily-news', dailyNewsRoutes)
 
 const dsn = env.CREDENTIALS_DIRECTORY
   ? readFileSync(`${env.CREDENTIALS_DIRECTORY}/wyckoff-market.dsn`, 'utf8').trim()
