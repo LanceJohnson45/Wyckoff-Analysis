@@ -15,7 +15,7 @@ export function useNewsChartEvents(symbol: string | undefined, sessionDates: str
   const sessions = sessionDates.join(',')
 
   useEffect(() => {
-    if (!symbol || !/^\d{6}$/.test(symbol) || !start || !end) {
+    if (!symbol || !/^[A-Z0-9.-]{1,16}$/.test(symbol.trim().toUpperCase()) || !start || !end) {
       setState({ events: [], status: 'idle' })
       return
     }
