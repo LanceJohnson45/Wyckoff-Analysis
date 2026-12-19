@@ -65,9 +65,9 @@ async function serialPost(url: string, payload: Record<string, string>, host: st
   return result
 }
 
-async function cachedCall<T>(key: string, ttlMs: number, loader: () => Promise<T>): Promise<T> {
+async function cachedCall<T>(key: string, ttlMs: number, loader: () => Promise<T>, bypass = false): Promise<T> {
   const hit = cache.get(key)
-  if (hit && hit.expires > Date.now()) return hit.value as T
+  if (!bypass && hit && hit.expires > Date.now()) return hit.value as T
   const value = await loader()
   cache.set(key, { expires: Date.now() + ttlMs, value })
   return value
@@ -179,7 +179,7 @@ export async function fetchKplSectors(day?: string): Promise<{ date: string; sec
         }
       })
       .filter((s) => s.code && s.name)
-    return { date: String(raw.date ?? day ?? ''), sectors: sectors.slice(0, 15) }
+    return { date: String(raw.date ?? day ?? ''), sectors }
   })
 }
 
@@ -196,6 +196,8 @@ export interface KplIntradaySeries {
   preclose: number
   points: KplIntradayPoint[]
   tradingOpen: boolean
+  fetchedAt?: string
+  cached?: boolean
 }
 
 function parseTrendPoints(raw: Record<string, unknown>, isStock: boolean): KplIntradayPoint[] {
@@ -216,9 +218,11 @@ function parseTrendPoints(raw: Record<string, unknown>, isStock: boolean): KplIn
     .filter((p) => p.time && p.price > 0)
 }
 
-export async function fetchKplSectorIntraday(sectorCode: string, day?: string): Promise<KplIntradaySeries> {
+export async function fetchKplSectorIntraday(sectorCode: string, day?: string, forceRefresh = false): Promise<KplIntradaySeries> {
   const ttl = isCnTradingHours() ? 15_000 : 10 * 60_000
-  return cachedCall(`sec-intra:${sectorCode}:${day || 'latest'}`, ttl, async () => {
+  const key = `sec-intra:${sectorCode}:${day || 'latest'}`
+  const hit = !forceRefresh && (cache.get(key)?.expires ?? 0) > Date.now()
+  const data = await cachedCall(key, ttl, async () => {
     const useHist = Boolean(day)
     const raw = await serialPost(
       useHist ? HIST_URL : LIVE_URL,
@@ -227,8 +231,16 @@ export async function fetchKplSectorIntraday(sectorCode: string, day?: string): 
     )
     const points = parseTrendPoints(raw, false)
     const preclose = Number(raw.preclose_px ?? points[0]?.price ?? 0)
-    return { code: sectorCode, date: String(raw.day ?? day ?? ''), preclose, points, tradingOpen: isCnTradingHours() }
-  })
+    return {
+      code: sectorCode,
+      date: String(raw.day ?? day ?? ''),
+      preclose,
+      points,
+      tradingOpen: isCnTradingHours(),
+      fetchedAt: new Date().toISOString(),
+    }
+  }, forceRefresh)
+  return { ...data, cached: hit }
 }
 
 export async function fetchKplStockIntraday(stockCode: string, day?: string): Promise<KplIntradaySeries> {

@@ -49,8 +49,9 @@ kplRoutes.get('/sectors', async (c) => {
 kplRoutes.get('/sector-intraday', async (c) => {
   const code = String(c.req.query('code') || '').trim()
   if (!/^[0-9A-Za-z]{4,12}$/.test(code)) return c.json({ error: '板块代码无效' }, 400)
+  const refresh = c.req.query('refresh') === '1'
   try {
-    return c.json(await fetchKplSectorIntraday(code, validDate(c.req.query('date'))), 200)
+    return c.json(await fetchKplSectorIntraday(code, validDate(c.req.query('date')), refresh), 200)
   } catch {
     return c.json({ error: '板块分时获取失败' }, 502)
   }

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Activity, RefreshCw } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Activity, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { IntradayChart, type IntradayData } from '@/components/intraday-chart'
@@ -33,6 +33,7 @@ interface MoodData {
 }
 interface SectorStock { code: string; name: string; boards: string; reason: string; sealAmount: number }
 interface SectorItem { code: string; name: string; limitUpCount: number; stocks: SectorStock[] }
+interface SectorIntradayData extends IntradayData { fetchedAt?: string; cached?: boolean }
 interface WithdrawalItem { code: string; name: string; price: number; changePct: number; pullbackPct: number }
 interface LhbItem { code: string; name: string; changePct: string; reason: string; buyAmount: number }
 
@@ -80,7 +81,6 @@ export function MarketBoardPage() {
   }, [autoRefresh, mood])
 
   const allSectors = sectors.data?.sectors ?? []
-  const topSectors = allSectors.slice(0, 6)
   const effDay = selectedDate || sectors.data?.date || ''
 
   const { ladder, bullTop10 } = useMemo(() => {
@@ -223,12 +223,12 @@ export function MarketBoardPage() {
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">热门涨停板块分时（Top 6 · 可展开看原因/封单）</h2>
-          <RefreshBtn loading={sectors.isFetching} onClick={() => setRefreshTick((t) => t + 1)} />
+          <h2 className="text-sm font-semibold">全部涨停板块（{allSectors.length} 个 · 点击加载并展开分时）</h2>
+          <RefreshBtn loading={sectors.isFetching} onClick={() => void sectors.refetch()} />
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {topSectors.map((sec) => (
-            <SectorIntradayCard key={sec.code} sector={sec} day={effDay} tick={refreshTick} />
+          {allSectors.map((sec) => (
+            <SectorIntradayCard key={sec.code} sector={sec} day={effDay} tick={autoRefresh ? refreshTick : 0} />
           ))}
         </div>
       </section>
@@ -271,22 +271,86 @@ function IndexIntradayCard({ code, label, day, tick }: { code: string; label: st
   )
 }
 
+function fmtTime(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false })
+}
+
 function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: string; tick: number }) {
+  const [expanded, setExpanded] = useState(false)
+  const [manualLoading, setManualLoading] = useState(false)
+  const [manualError, setManualError] = useState<string | null>(null)
+  const queryClient = useQueryClient()
+  const lastTickRef = useRef(tick)
+  const queryKey = ['kpl-sec-intra', sector.code, day] as const
+  const basePath = `/api/kpl/sector-intraday?code=${encodeURIComponent(sector.code)}${day ? `&date=${day}` : ''}` as const
+
   const q = useQuery({
-    queryKey: ['kpl-sec-intra', sector.code, day, tick],
-    queryFn: () => kplGet<IntradayData>(`/api/kpl/sector-intraday?code=${encodeURIComponent(sector.code)}${day ? `&date=${day}` : ''}`),
-    staleTime: 15_000,
+    queryKey,
+    queryFn: () => kplGet<SectorIntradayData>(basePath),
+    enabled: expanded,
+    staleTime: 10 * 60_000,
+    gcTime: 30 * 60_000,
   })
+
+  const hasCached = Boolean(queryClient.getQueryData<SectorIntradayData>(queryKey))
+
+  const forceRefresh = async () => {
+    setExpanded(true)
+    setManualLoading(true)
+    setManualError(null)
+    try {
+      const fresh = await kplGet<SectorIntradayData>(`${basePath}&refresh=1`)
+      queryClient.setQueryData(queryKey, { ...fresh, cached: false })
+    } catch (e) {
+      setManualError(e instanceof Error ? e.message : '刷新失败')
+    } finally {
+      setManualLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!expanded || tick <= 0 || tick === lastTickRef.current) return
+    lastTickRef.current = tick
+    void q.refetch()
+  }, [expanded, tick, q])
+
+  const loading = q.isFetching || manualLoading
+  const ts = fmtTime(q.data?.fetchedAt)
+
   return (
     <div className="rounded-xl border border-border bg-card/40 p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <span className="text-sm font-semibold">{sector.name}</span>
-          <span className="ml-2 rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] font-medium text-red-600">{sector.limitUpCount} 涨停</span>
-        </div>
-        <RefreshBtn loading={q.isFetching} onClick={() => void q.refetch()} />
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-primary"
+        >
+          {expanded ? <ChevronDown size={14} className="shrink-0 text-muted-foreground" /> : <ChevronRight size={14} className="shrink-0 text-muted-foreground" />}
+          <span className="truncate text-sm font-semibold">{sector.name}</span>
+          <span className="shrink-0 rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] font-medium text-red-600">{sector.limitUpCount} 涨停</span>
+          {!expanded && hasCached && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">已缓存</span>}
+        </button>
+        <RefreshBtn loading={loading} onClick={() => void forceRefresh()} />
       </div>
-      {q.data ? <IntradayChart data={q.data} height={110} showAvg={false} /> : <p className="py-6 text-center text-xs text-muted-foreground">{q.isLoading ? '串行加载中...' : '暂无数据'}</p>}
+      {expanded && (
+        <div className="space-y-1.5">
+          {q.data ? (
+            <>
+              <IntradayChart data={q.data} height={110} showAvg={false} />
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                <span>{q.data.cached ? '缓存命中' : '已获取最新'}</span>
+                {ts && <span className="tabular-nums">更新 {ts}</span>}
+              </div>
+            </>
+          ) : (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              {loading ? '加载分时中...' : manualError || (q.isError ? '分时加载失败，点击刷新重试' : '暂无数据')}
+            </p>
+          )}
+        </div>
+      )}
       {sector.stocks.length > 0 && (
         <details className="border-t border-border/50 pt-1.5 text-[11px]">
           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">展开涨停股与原因（{sector.stocks.length} 只）</summary>
