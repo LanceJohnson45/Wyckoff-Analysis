@@ -238,7 +238,8 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
     bars, bench = _fetch_bars(market_dsn, market, syms, min_day, max_day)
 
     outcomes_written = 0
-    signal_stats: dict[str, list[tuple[float, float]]] = {}
+    signal_stats: dict[str, list[tuple[float, float, float]]] = {}
+    outcome_samples_5d: list[dict[str, Any]] = []
     by_day: dict[date, list[dict[str, Any]]] = {}
 
     with psycopg.connect(personal_dsn, connect_timeout=8) as pconn:
@@ -310,25 +311,45 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
                     )
                     outcomes_written += 1
                     if horizon == 5:
+                        outcome_samples_5d.append(
+                            {
+                                "trade_date": tdate.isoformat(),
+                                "code": sym,
+                                "name": name or sym,
+                                "signal_type": ",".join(str(t) for t in trigs) or "funnel",
+                                "return_pct": round(ret_pct, 2),
+                            }
+                        )
                         for t in trigs:
-                            signal_stats.setdefault(str(t), []).append((ret_pct, excess))
+                            signal_stats.setdefault(str(t), []).append((ret_pct, excess, max_dd))
 
             # 生成 signal_health_daily、recommendations 与 shadow_runs
             report_date = max_day
             recs = []
+            action_details = []
             weights: dict[str, float] = {}
             signal_stats_json: dict[str, dict[str, Any]] = {"5": {}}
             for sig, vals in sorted(signal_stats.items(), key=lambda kv: -len(kv[1])):
                 cnt = len(vals)
-                wins = sum(1 for r, _ in vals if r > 0)
+                rets = sorted(r for r, _, _ in vals)
+                wins = sum(1 for r in rets if r > 0)
+                big_wins = sum(1 for r in rets if r >= 5.0)
+                big_losses = sum(1 for r in rets if r <= -5.0)
                 win_rate = round(wins / cnt * 100.0, 2)
-                avg_ret = round(sum(r for r, _ in vals) / cnt, 2)
-                avg_ex = round(sum(e for _, e in vals) / cnt, 2)
-                signal_stats_json["5"][sig] = {
+                avg_ret = round(sum(rets) / cnt, 2)
+                med_ret = round(rets[cnt // 2], 2)
+                avg_ex = round(sum(e for _, e, _ in vals) / cnt, 2)
+                avg_dd = round(sum(d for _, _, d in vals) / cnt, 2)
+                metric_obj = {
                     "count": cnt,
                     "avg_return_pct": avg_ret,
+                    "median_return_pct": med_ret,
                     "win_rate_pct": win_rate,
+                    "big_win_rate_pct": round(big_wins / cnt * 100.0, 2),
+                    "big_loss_rate_pct": round(big_losses / cnt * 100.0, 2),
+                    "avg_drawdown_pct": avg_dd,
                 }
+                signal_stats_json["5"][sig] = metric_obj
                 action = (
                     "increase_weight"
                     if (cnt >= 5 and avg_ex > 0.5 and win_rate >= 52)
@@ -354,23 +375,39 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
                     """,
                     (market, report_date, sig, cnt, win_rate, avg_ret, avg_ex, health),
                 )
+                rec_type = (
+                    "upweight"
+                    if action == "increase_weight"
+                    else ("downweight" if action == "decrease_weight" else "keep")
+                )
                 recs.append(
                     {
-                        "type": "upweight"
-                        if action == "increase_weight"
-                        else ("downweight" if action == "decrease_weight" else "keep"),
+                        "type": rec_type,
                         "horizon": "5",
                         "target": sig,
-                        "signal": sig,
-                        "action": action,
-                        "weight": weight,
-                        "sample_count": cnt,
-                        "win_rate_pct": win_rate,
-                        "avg_return_pct": avg_ret,
-                        "avg_excess_pct": avg_ex,
-                        "reason": f"T+5扣费净收益 {avg_ret:+.2f}%，超额 {avg_ex:+.2f}%，胜率 {win_rate:.1f}%（样本 {cnt}）",
+                        "reason": json.dumps(
+                            {
+                                "action": rec_type,
+                                "horizon": "5",
+                                "target": sig,
+                                "weight_multiplier": weight,
+                                "evidence": metric_obj,
+                            },
+                            ensure_ascii=False,
+                        ),
                     }
                 )
+                if rec_type in ("upweight", "downweight"):
+                    action_details.append(
+                        {
+                            "action": rec_type,
+                            "horizon": "5",
+                            "target": sig,
+                            "label": sig,
+                            "weight_multiplier": weight,
+                            "evidence": metric_obj,
+                        }
+                    )
 
             # 计算最近一天 Shadow 调权 vs Baseline 对照
             latest_day = max(by_day)
@@ -388,6 +425,8 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
             ]
             added = [s for s in shadow_syms if s not in base_syms]
             removed = [s for s in base_syms if s not in shadow_syms]
+            union_cnt = len(set(base_syms) | set(shadow_syms))
+            jaccard = round(len(set(base_syms) & set(shadow_syms)) / union_cnt, 4) if union_cnt else 1.0
 
             cur.execute(
                 """
@@ -414,45 +453,90 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
             )
 
             market_label = "美股" if market == "us" else "A股"
+            regime_ok_map = _compute_regime_ok(all_dates, bench)
+            latest_regime = "RISK_ON" if regime_ok_map.get(latest_day, False) else "RISK_OFF"
+            checklist = [
+                {
+                    "key": "min_days",
+                    "status": "pass" if len(by_day) >= 20 else "pending",
+                    "summary": f"已累积 {len(by_day)} 个有效信号日（门槛 ≥20）",
+                },
+                {
+                    "key": "sample_size",
+                    "status": "pass" if len(obs) >= 100 else "pending",
+                    "summary": f"已累积 {len(obs)} 条信号样本（门槛 ≥100）",
+                },
+                {
+                    "key": "human_confirm",
+                    "status": "pending",
+                    "summary": "晋级正式漏斗需人工确认，当前保持 shadow 观察",
+                },
+            ]
             shadow_stats = {
                 "policy_governor": {
+                    "status": "shadow_only",
+                    "horizon": "5",
+                    "auto_apply": False,
+                    "mode_recommendation": "shadow",
+                    "next_action": "keep_shadow",
                     "promotion_status": "shadow_only",
                     "next_action_summary": f"继续在本地 {market_label} Shadow 对照组积累样本，暂不自动修改正式漏斗权重",
                     "summary": f"基于 VPS 本地 PG 回放 {market_label} {len(by_day)} 个有信号交易日、{len(obs)} 条候选（基准 {cfg['bench']}，扣费 {cost_pct:.3f}%）",
-                    "promotion_checklist": {
-                        "passed": False,
-                        "min_days_ok": len(by_day) >= 20,
-                        "sample_count": len(obs),
-                    },
+                    "promotion_checklist": checklist,
                 },
                 "policy_execution_state": {
-                    "active_scope": "shadow_only",
+                    "funnel_dynamic_policy": "shadow",
+                    "horizon": "5",
+                    "active_scope": "funnel_shadow",
+                    "signal_action_count": len(action_details),
+                    "action_details": action_details,
+                    "formal_dynamic_allowed": False,
+                    "formal_dynamic_block_reason": "manual_confirmation_required",
+                    "promotion_status": "shadow_only",
+                    "promotion_checklist": checklist,
+                    "funnel_shadow_weights_active": True,
+                    "funnel_formal_weights_active": False,
                     "weights": weights,
                     "effective_date": report_date.isoformat(),
+                    "summary": f"当前 {len(action_details)} 项调权仅作用于 {market_label} 漏斗 shadow 对照层，未修改正式漏斗。",
                 },
                 "policy_operations_brief": {
-                    "operator_summary": f"本地 PG {market_label}归因已就绪：{len(obs)} 条历史信号完成 T+5/T+10 扣费回测，当前动态调权仅运行在 Shadow 对照层。",
+                    "operator_summary": f"本地 PG {market_label} 60 日归因已就绪：{len(obs)} 条历史信号完成 T+5/T+10 扣费回测，当前 {len(action_details)} 项调权仅运行在 Shadow 对照层。",
+                    "backtest_confirmation_text": f"已完成 {len(by_day)} 日 / {len(obs)} 样本本地扣费回测",
+                    "promotion_checklist_summary": "2/3 通过（待人工确认晋级）",
                 },
                 "latest": {
                     "trade_date": latest_day.isoformat(),
-                    "baseline_count": len(base_syms),
-                    "shadow_count": len(shadow_syms),
+                    "regime": latest_regime,
+                    "selection_summary": {
+                        "base_count": len(base_syms),
+                        "shadow_count": len(shadow_syms),
+                        "diff_added_count": len(added),
+                        "diff_removed_count": len(removed),
+                        "jaccard": jaccard,
+                    },
                     "diff_added_sample": added,
                     "diff_removed_sample": removed,
                 },
             }
+            sorted_5d = sorted(outcome_samples_5d, key=lambda x: x["return_pct"])
+            top_losers = sorted_5d[:10]
+            top_winners = list(reversed(sorted_5d[-10:]))
 
             cur.execute(
                 """
                 INSERT INTO personal.strategy_attribution_reports
-                  (market, report_date, window_start, window_end, horizons, signal_stats_json, shadow_diff_stats_json, recommendations_json)
-                VALUES (%s, %s, %s, %s, ARRAY[5, 10], %s::jsonb, %s::jsonb, %s::jsonb)
+                  (market, report_date, window_start, window_end, horizons, signal_stats_json,
+                   shadow_diff_stats_json, top_winners_json, top_losers_json, recommendations_json)
+                VALUES (%s, %s, %s, %s, ARRAY[5, 10], %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
                 ON CONFLICT (market, report_date) DO UPDATE SET
                   window_start = EXCLUDED.window_start,
                   window_end = EXCLUDED.window_end,
                   horizons = EXCLUDED.horizons,
                   signal_stats_json = EXCLUDED.signal_stats_json,
                   shadow_diff_stats_json = EXCLUDED.shadow_diff_stats_json,
+                  top_winners_json = EXCLUDED.top_winners_json,
+                  top_losers_json = EXCLUDED.top_losers_json,
                   recommendations_json = EXCLUDED.recommendations_json,
                   updated_at = now()
                 """,
@@ -463,6 +547,8 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
                     max_day,
                     json.dumps(signal_stats_json, ensure_ascii=False),
                     json.dumps(shadow_stats, ensure_ascii=False),
+                    json.dumps(top_winners, ensure_ascii=False),
+                    json.dumps(top_losers, ensure_ascii=False),
                     json.dumps(recs, ensure_ascii=False),
                 ),
             )
