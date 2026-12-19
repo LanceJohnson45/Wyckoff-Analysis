@@ -1,4 +1,4 @@
-import { MessageSquare, Briefcase, TrendingUp, Settings, BarChart3, FileDown, Crown, Swords, History, Microscope, BookOpen, Ruler, Target, Newspaper, Activity, type LucideIcon } from 'lucide-react'
+import { MessageSquare, Briefcase, TrendingUp, Settings, BarChart3, FileDown, Crown, Swords, History, Microscope, BookOpen, Ruler, Target, Newspaper, Activity, Layers, type LucideIcon } from 'lucide-react'
 import type { TranslationKey } from '@/lib/preferences'
 
 export interface AppNavItem {
@@ -19,6 +19,7 @@ export const APP_NAV_GROUPS = [
       { to: '/chat', icon: MessageSquare, labelKey: 'nav.chat' },
       { to: '/daily-news', icon: Newspaper, labelKey: 'nav.dailyNews' },
       { to: '/market-board', icon: Activity, labelKey: 'nav.marketBoard' },
+      { to: '/kpl-dashboard', icon: Layers, labelKey: 'nav.kplDashboard' },
       { to: '/analysis', icon: BarChart3, labelKey: 'nav.analysis' },
       { to: '/fib', icon: Ruler, labelKey: 'nav.fib' },
       { to: '/battle', icon: Swords, labelKey: 'nav.battle' },

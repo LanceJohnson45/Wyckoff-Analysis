@@ -388,6 +388,146 @@ export async function fetchKplDepthInsight(day?: string, forceRefresh = false): 
   return { ...data, cached: hit }
 }
 
+export interface KplNewHighPoint {
+  date: string
+  total: number
+  added: number
+}
+
+export async function fetchKplNewHighSeries(
+  days = 60,
+  forceRefresh = false,
+): Promise<{ items: KplNewHighPoint[]; fetchedAt: string; cached?: boolean }> {
+  const safeDays = Math.min(Math.max(Math.round(days), 10), 180)
+  const ttl = isCnTradingHours() ? 60_000 : 30 * 60_000
+  const key = `newhigh:${safeDays}`
+  const hit = !forceRefresh && (cache.get(key)?.expires ?? 0) > Date.now()
+  const data = await cachedCall(key, ttl, async () => {
+    const raw = await serialPost(
+      HIST_URL,
+      {
+        c: 'StockNewHigh',
+        a: 'GetDayNewHigh_W28',
+        st: String(safeDays),
+        Index: '0',
+        GroupID: 'ALL',
+        Type: '0_0_0_0_0',
+      },
+      'apphis.longhuvip.com',
+    )
+    const xs = Array.isArray(raw.x) ? raw.x : []
+    const items: KplNewHighPoint[] = []
+    for (const item of xs) {
+      const parts = String(item ?? '').split('_')
+      const d = parts[0] ?? ''
+      if (parts.length >= 3 && d.length === 8) {
+        items.push({
+          date: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`,
+          total: Number(parts[1] ?? 0),
+          added: Number(parts[2] ?? 0),
+        })
+      }
+    }
+    return { items, fetchedAt: new Date().toISOString() }
+  }, forceRefresh)
+  return { ...data, cached: hit }
+}
+
+export interface KplLadderStock {
+  code: string
+  name: string
+  tips: string
+}
+
+export interface KplFullLadder {
+  mode: 'intraday' | 'post_market'
+  date: string
+  marketLadder: Array<{ tip: string; stocks: KplLadderStock[] }>
+  sectorLadder: Array<{
+    code: string
+    name: string
+    count: number
+    reason: string
+    groups: Array<{ type: string; stocks: KplLadderStock[] }>
+  }>
+  fetchedAt: string
+  cached?: boolean
+}
+
+export async function fetchKplFullLadder(day?: string, forceRefresh = false): Promise<KplFullLadder> {
+  const tradingOpen = isCnTradingHours()
+  const mode: 'intraday' | 'post_market' = !day && tradingOpen ? 'intraday' : 'post_market'
+  const useHist = Boolean(day)
+  const ttl = mode === 'intraday' ? 30_000 : 10 * 60_000
+  const key = `full-ladder:${day || 'latest'}:${mode}`
+  const hit = !forceRefresh && (cache.get(key)?.expires ?? 0) > Date.now()
+  const data = await cachedCall(key, ttl, async () => {
+    const url = useHist ? HIST_URL : LIVE_URL
+    const host = useHist ? 'apphis.longhuvip.com' : 'apphwhq.longhuvip.com'
+    const params: Record<string, string> = day ? { Date: day } : {}
+    const [sctdRaw, bkhxRaw] = await Promise.all([
+      serialPost(url, { c: 'FuPanLa', a: 'GetYTFP_SCTD', ...params }, host),
+      serialPost(url, { c: 'FuPanLa', a: 'GetYTFP_BKHX', ...params }, host),
+    ])
+    const mList = Array.isArray(sctdRaw.List) ? sctdRaw.List : []
+    const marketLadder = mList
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((x) => {
+        const stocks = Array.isArray(x.Stocks) ? x.Stocks : []
+        return {
+          tip: String(x.Tip ?? ''),
+          stocks: stocks
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              code: String(s.StockID ?? ''),
+              name: String(s.Name ?? ''),
+              tips: String(s.Tips ?? ''),
+            }))
+            .filter((s) => s.code && s.name),
+        }
+      })
+      .filter((g) => g.stocks.length > 0)
+    const sList = Array.isArray(bkhxRaw.List) ? bkhxRaw.List : []
+    const sectorLadder = sList
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+      .map((x) => {
+        const td = Array.isArray(x.TD) ? x.TD : []
+        return {
+          code: String(x.ZSCode ?? ''),
+          name: String(x.ZSName ?? ''),
+          count: Number(x.Count ?? 0),
+          reason: String(x.Reason ?? ''),
+          groups: td
+            .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === 'object'))
+            .map((g) => {
+              const ss = Array.isArray(g.Stock) ? g.Stock : []
+              return {
+                type: String(g.TDType ?? ''),
+                stocks: ss
+                  .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+                  .map((s) => ({
+                    code: String(s.StockID ?? ''),
+                    name: String(s.StockName ?? ''),
+                    tips: String(s.Tips ?? ''),
+                  }))
+                  .filter((s) => s.code && s.name),
+              }
+            })
+            .filter((g) => g.stocks.length > 0),
+        }
+      })
+      .filter((s) => s.code && s.name)
+    return {
+      mode,
+      date: String(sctdRaw.Date ?? bkhxRaw.Date ?? day ?? ''),
+      marketLadder,
+      sectorLadder,
+      fetchedAt: new Date().toISOString(),
+    }
+  }, forceRefresh)
+  return { ...data, cached: hit }
+}
+
 export async function fetchKplLonghubang(day?: string): Promise<{ date: string; items: Array<{ code: string; name: string; changePct: string; reason: string; buyAmount: number }> }> {
   return cachedCall(`lhb:${day || 'latest'}`, 60_000, async () => {
     const payload: Record<string, string> = { c: 'LongHuBang', a: 'GetStockList', st: '20', Index: '0', Type: '2' }

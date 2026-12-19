@@ -3,9 +3,11 @@ import type { Env } from '../app'
 import { authMiddleware } from '../middleware/auth'
 import {
   fetchKplDepthInsight,
+  fetchKplFullLadder,
   fetchKplIndexIntraday,
   fetchKplLonghubang,
   fetchKplMood,
+  fetchKplNewHighSeries,
   fetchKplSectorIntraday,
   fetchKplSectors,
   fetchKplStockIntraday,
@@ -84,6 +86,25 @@ kplRoutes.get('/depth-insight', async (c) => {
     return c.json(await fetchKplDepthInsight(validDate(c.req.query('date')), refresh), 200)
   } catch {
     return c.json({ error: '深度透视数据获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/new-high', async (c) => {
+  const days = Number(c.req.query('days') || '60')
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchKplNewHighSeries(Number.isFinite(days) ? days : 60, refresh), 200)
+  } catch {
+    return c.json({ error: '百日新高数据获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/ladder', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchKplFullLadder(validDate(c.req.query('date')), refresh), 200)
+  } catch {
+    return c.json({ error: '连板梯队获取失败' }, 502)
   }
 })
 

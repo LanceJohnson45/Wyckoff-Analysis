@@ -10,6 +10,7 @@ const personal = import.meta.env.VITE_MARKET_SOURCE === 'postgresql'
 const ChatPage = lazy(() => import('@/routes/chat').then(m => ({ default: m.ChatPage })))
 const DailyNewsPage = lazy(() => import('@/routes/daily-news').then(m => ({ default: m.DailyNewsPage })))
 const MarketBoardPage = lazy(() => import('@/routes/market-board').then(m => ({ default: m.MarketBoardPage })))
+const KplDashboardPage = lazy(() => import('@/routes/kpl-dashboard').then(m => ({ default: m.KplDashboardPage })))
 import { WyckoffLoading } from '@/components/loading'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppUpdateGate } from '@/components/app-update-gate'
@@ -72,6 +73,7 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="/chat" element={<ChatPage />} />
                   <Route path="/daily-news" element={<DailyNewsPage />} />
                   <Route path="/market-board" element={<MarketBoardPage />} />
+                  <Route path="/kpl-dashboard" element={<KplDashboardPage />} />
                   <Route path="/portfolio" element={<PortfolioPage />} />
                   <Route path="/shadow" element={<ShadowPage />} />
                   <Route path="/tracking" element={personal ? <ScreenReview /> : <TrackingPage />} />

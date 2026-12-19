@@ -64,9 +64,9 @@ function DistBarChart({ items }: { items: Array<{ bucket: string; count: number 
           const hPct = Math.max((d.count / maxVal) * 100, d.count > 0 ? 4 : 0)
           const barCls = n > 0 ? 'bg-red-500/80' : n < 0 ? 'bg-emerald-500/80' : 'bg-muted-foreground/40'
           return (
-            <div key={d.bucket} className="flex flex-1 flex-col items-center gap-0.5" title={`${d.bucket}%: ${d.count} 家`}>
-              <span className="text-[9px] tabular-nums text-muted-foreground">{d.count > 0 ? d.count : ''}</span>
-              <div className={`w-full rounded-t ${barCls}`} style={{ height: `${hPct}%` }} />
+            <div key={d.bucket} className="flex h-full flex-1 flex-col items-center justify-end gap-0.5" title={`${d.bucket}%: ${d.count} 家`}>
+              <span className="text-[9px] leading-none tabular-nums text-muted-foreground">{d.count > 0 ? d.count : ''}</span>
+              <div className={`w-full rounded-t ${barCls}`} style={{ height: `${hPct}%`, minHeight: d.count > 0 ? '3px' : '0px' }} />
             </div>
           )
         })}

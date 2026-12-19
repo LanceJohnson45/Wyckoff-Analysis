@@ -7,7 +7,7 @@ describe('APP_NAV_GROUPS', () => {
     const membership = APP_NAV_GROUPS.find((group) => group.titleKey === 'nav.group.membership')
     expect(membership?.items.map((item) => item.to)).toEqual(['/shadow', '/tracking', '/martin', '/attribution'])
     const core = APP_NAV_GROUPS.find((group) => group.titleKey === 'nav.group.core')
-    expect(core?.items.map((item) => item.to)).toEqual(['/chat', '/daily-news', '/market-board', '/analysis', '/fib', '/battle', '/portfolio'])
+    expect(core?.items.map((item) => item.to)).toEqual(['/chat', '/daily-news', '/market-board', '/kpl-dashboard', '/analysis', '/fib', '/battle', '/portfolio'])
     expect(membership?.items.map((item) => item.to)).not.toContain('/fib')
   })
 
