@@ -1030,6 +1030,14 @@ function jsonMapOrNull(value: unknown): Record<string, unknown> | null {
 }
 
 export async function execQueryAttribution(deps: ToolDeps, limit: number): Promise<string> {
+  if (deps.patternReview) {
+    const [cn, us] = await Promise.all([
+      deps.patternReview('cn').catch(() => null),
+      deps.patternReview('us').catch(() => null),
+    ])
+    const sections = [cn && formatLocalPatternAttribution('A股', cn), us && formatLocalPatternAttribution('美股', us)].filter(Boolean)
+    if (sections.length) return sections.join('\n\n---\n\n')
+  }
   const { data } = await deps.supabase
     .from('strategy_attribution_reports')
     .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')
@@ -1048,6 +1056,37 @@ export async function execQueryAttribution(deps: ToolDeps, limit: number): Promi
   const freshness = dataFreshnessNote(latestDate, '策略归因')
   const body = data.map(formatAttributionReport).join('\n\n---\n\n')
   return freshness ? `${freshness}\n\n${body}` : body
+}
+
+function formatLocalPatternAttribution(
+  label: string,
+  rev: NonNullable<Awaited<ReturnType<NonNullable<ToolDeps['patternReview']>>>>,
+): string {
+  const groups = new Map<string, { count: number; priced: number; sum: number; samples: string[] }>()
+  for (const row of rev.rows) {
+    const pct = rev.sessions && row.initial && row.last ? (row.last / row.initial - 1) * 100 : null
+    const trigs = row.triggers?.length ? row.triggers : (row.raw_triggers ?? [])
+    for (const trig of new Set(trigs)) {
+      const g = groups.get(trig) ?? { count: 0, priced: 0, sum: 0, samples: [] }
+      g.count += 1
+      if (pct !== null) { g.priced += 1; g.sum += pct }
+      if (g.samples.length < 3) g.samples.push(`${row.symbol}${row.name ? `(${row.name})` : ''}`)
+      groups.set(trig, g)
+    }
+  }
+  const lines = [
+    `${label}本地信号归因（数据来源：VPS 本地收盘筛选与 PG 日线复盘）`,
+    `筛选日期：${rev.asOf} | 基准：${rev.benchmark} | 复盘窗口：${rev.through ?? '当日未满T+1'}（T+${rev.sessions ?? 0}）| 候选总数：${rev.rows.length}`,
+  ]
+  if (groups.size === 0) {
+    lines.push('本期无触发信号候选。')
+  } else {
+    for (const [trig, g] of [...groups].sort((a, b) => b[1].count - a[1].count)) {
+      const avgText = g.priced ? `${g.sum / g.priced >= 0 ? '+' : ''}${(g.sum / g.priced).toFixed(2)}%` : '待T+1收盘验证'
+      lines.push(`- ${trig}：入选 ${g.count} 只（有效计价 ${g.priced} 只），平均涨跌 ${avgText}；代表标的：${g.samples.join('、')}`)
+    }
+  }
+  return lines.join('\n')
 }
 
 function formatAttributionReport(row: Record<string, unknown>): string {
