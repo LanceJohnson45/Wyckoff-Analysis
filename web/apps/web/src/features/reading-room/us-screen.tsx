@@ -89,6 +89,7 @@ export function UsScreen() {
   const zh = usePreferences().locale === 'zh-CN'
   const [market, setMarket] = useState<ScreenMarket>('cn')
   const [tab, setTab] = useState<'candidates' | 'trend' | 'martin'>('candidates')
+  const [onlyActionable, setOnlyActionable] = useState(false)
   const { data, isPending, refetch } = useMarketReport(`${market}-screen`, screenReport.parse)
   const label = market === 'cn' ? (zh ? 'A股' : 'CN') : (zh ? '美股' : 'US')
   const switchMarket = (item: ScreenMarket) => {
@@ -111,6 +112,13 @@ export function UsScreen() {
     </button>
   </div>
   const { metrics: m, fetch_stats: stats, top_candidates: rows, top_trend_watch: trends = [], martin_candidates: martins = [] } = data
+  const sortedRows = [...rows].sort((a, b) =>
+    Number(Boolean(b.actionable)) - Number(Boolean(a.actionable))
+    || (b.entry_quality_score ?? -1) - (a.entry_quality_score ?? -1)
+    || (b.avg_amount_20_yi ?? -1) - (a.avg_amount_20_yi ?? -1),
+  )
+  const actionableCount = sortedRows.filter((r) => r.actionable).length
+  const visibleRows = onlyActionable ? sortedRows.filter((r) => r.actionable) : sortedRows
   const top10Trends = trends.slice(0, 10)
   return (
     <details className="max-h-[42dvh] min-w-0 basis-full overflow-auto overscroll-contain break-words border-t border-border pt-2 text-sm">
@@ -142,16 +150,44 @@ export function UsScreen() {
       </p>
       {tab === 'martin' ? <MartinList rows={martins} zh={zh} /> : tab === 'candidates' ? (
         <>
-          <p className="text-xs text-muted-foreground">{zh ? `展示 ${rows.length} 只买点确认候选（点击代码可跳转单股分析）。` : `Showing ${rows.length} research candidates.`}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>{zh ? `展示 ${onlyActionable ? `${visibleRows.length}/${rows.length}` : rows.length} 只买点确认候选（优先建仓 ${actionableCount} 只，按质量与流动性排序）。` : `Showing ${visibleRows.length}/${rows.length} research candidates (${actionableCount} actionable).`}</span>
+            {actionableCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyActionable((v) => !v)}
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${onlyActionable ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'border-border text-muted-foreground hover:bg-muted'}`}
+              >
+                {onlyActionable ? `★ 仅看优先建仓 (${actionableCount})` : `筛选优先建仓 (${actionableCount})`}
+              </button>
+            )}
+          </div>
           <ul className="mt-1 divide-y divide-border">
-          {rows.map(row => {
+          {visibleRows.map(row => {
             const guides = (zh ? row.triggers : row.raw_triggers).map(describeTrigger).filter(Boolean)
             return (
               <li key={row.symbol} className="py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <a href={`/analysis?symbol=${encodeURIComponent(row.symbol)}`} className="font-medium hover:underline">
-                    <strong>{row.symbol}</strong> {zh && row.name}
-                  </a>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <a href={`/analysis?symbol=${encodeURIComponent(row.symbol)}`} className="font-medium hover:underline">
+                      <strong>{row.symbol}</strong> {zh && row.name}
+                    </a>
+                    {row.actionable && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        ★ {row.action_label || '优先建仓'}
+                      </span>
+                    )}
+                    {row.entry_quality_grade && (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-foreground">
+                        {row.entry_quality_grade}{row.entry_quality_score != null ? ` ${row.entry_quality_score.toFixed(0)}` : ''}
+                      </span>
+                    )}
+                    {row.entry_risk_flags && (
+                      <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-700 dark:text-rose-300">
+                        {row.entry_risk_flags}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs font-medium text-amber-700 dark:text-amber-300">{(zh ? row.triggers : row.raw_triggers).join(' · ')}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">

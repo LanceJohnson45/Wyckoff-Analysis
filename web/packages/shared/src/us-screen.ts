@@ -24,6 +24,11 @@ const candidate = z.object({
   springboard_grade: z.string().nullable().optional(),
   springboard_touch_count: z.number().nullable().optional(),
   entry_quality_tag: z.string().nullable().optional(),
+  entry_quality_score: z.number().nullable().optional(),
+  entry_quality_grade: z.string().nullable().optional(),
+  entry_risk_flags: z.string().nullable().optional(),
+  actionable: z.boolean().optional(),
+  action_label: z.string().nullable().optional(),
   tags: stockTags.optional(),
 })
 
