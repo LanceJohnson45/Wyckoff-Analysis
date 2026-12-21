@@ -170,12 +170,16 @@ export function DepthInsightPanel({ day }: { day: string }) {
             )}
           </div>
 
-          {expr?.comment && (
+          {expr?.comment ? (
             <p className="rounded-lg border border-border/60 bg-background/50 px-3 py-1.5 text-xs text-muted-foreground">
               情绪解读：<span className="font-medium text-foreground">{expr.comment}</span>
               <span className="ml-2">（首板 {expr.firstBoard} · 2板 {expr.secondBoard} · 3板 {expr.thirdBoard} · 高度板 {expr.highBoard}）</span>
             </p>
-          )}
+          ) : d.mode === 'intraday' ? (
+            <p className="rounded-lg border border-border/60 bg-background/50 px-3 py-1.5 text-xs text-muted-foreground">
+              当前为盘中实时数据（{d.date}）；连板晋级率、昨涨停溢价与炸板股列表需收盘复盘后生成。
+            </p>
+          ) : null}
 
           {d.distribution.length > 0 && <DistBarChart items={d.distribution} />}
 

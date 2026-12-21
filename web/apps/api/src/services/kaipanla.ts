@@ -331,11 +331,19 @@ export async function fetchKplDepthInsight(day?: string, forceRefresh = false): 
 
   const data = await cachedCall(key, ttl, async () => {
     const dayParam: Record<string, string> = day ? { Day: day } : {}
-    const [zfRaw, exprRaw, brokenRaw] = await Promise.all([
-      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisZhangFuDetail', ...dayParam }, 'apphis.longhuvip.com'),
-      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'ZhangTingExpression', ...dayParam }, 'apphis.longhuvip.com'),
-      serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisDaBanList', Type: '0', st: '15', Index: '0', ...dayParam }, 'apphis.longhuvip.com'),
-    ])
+    let zfRaw: Record<string, unknown> = {}
+    let exprRaw: Record<string, unknown> = {}
+    let brokenRaw: Record<string, unknown> = {}
+
+    if (mode === 'intraday') {
+      zfRaw = await serialPost(LIVE_URL, { c: 'HomeDingPan', a: 'ZhangFuDetail' }, 'apphwhq.longhuvip.com')
+    } else {
+      ;[zfRaw, exprRaw, brokenRaw] = await Promise.all([
+        serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisZhangFuDetail', ...dayParam }, 'apphis.longhuvip.com'),
+        serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'ZhangTingExpression', ...dayParam }, 'apphis.longhuvip.com'),
+        serialPost(HIST_URL, { c: 'HisHomeDingPan', a: 'HisDaBanList', Type: '0', st: '15', Index: '0', ...dayParam }, 'apphis.longhuvip.com'),
+      ])
+    }
     const info = (zfRaw.info && typeof zfRaw.info === 'object' ? zfRaw.info : {}) as Record<string, unknown>
     const buckets = ['-10', '-9', '-8', '-7', '-6', '-5', '-4', '-3', '-2', '-1', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
     const distribution = buckets.map((b) => ({ bucket: b, count: Number(info[b] ?? 0) }))

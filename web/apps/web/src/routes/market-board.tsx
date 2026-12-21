@@ -102,7 +102,9 @@ export function MarketBoardPage() {
   }, [autoRefresh, mood])
 
   const allSectors = sectors.data?.sectors ?? []
-  const effDay = selectedDate || sectors.data?.date || ''
+  // Only pass an explicitly selected historical date; never let yesterday's review date force live charts into historical mode.
+  const effDay = selectedDate
+  const sectorDate = sectors.data?.date || ''
 
   const { ladder, bullTop10 } = useMemo(() => {
     const seen = new Map<string, SectorStock & { sector: string }>()
@@ -248,7 +250,7 @@ export function MarketBoardPage() {
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">全部涨停板块（{allSectors.length} 个 · 点击加载并展开分时）</h2>
+          <h2 className="text-sm font-semibold">全部涨停板块（{allSectors.length} 个{sectorDate ? ` · 复盘日 ${sectorDate}` : ''} · 点击加载并展开分时）</h2>
           <RefreshBtn loading={sectors.isFetching} onClick={() => void sectors.refetch()} />
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -362,7 +364,7 @@ function IndexIntradayCard({ code, label, day, tick }: { code: string; label: st
 function fmtTime(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false })
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 }
 
 function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: string; tick: number }) {
