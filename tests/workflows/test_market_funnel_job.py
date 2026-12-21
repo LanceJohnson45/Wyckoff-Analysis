@@ -255,7 +255,7 @@ def test_run_market_funnel_writes_all_candidates_to_db_when_enabled(tmp_path, mo
     captured: dict[str, object] = {}
 
     def fake_run_layers(fetched_symbols, name_map, df_map, runtime, **_kwargs):
-        hits = [(symbol, float(index)) for index, symbol in enumerate(fetched_symbols, start=1)]
+        hits = [(symbol, round(1.0 + index * 0.05, 2)) for index, symbol in enumerate(fetched_symbols, start=1)]
         return {"sos": hits}, {"total_hits": len(hits), "by_trigger": {"sos": len(hits)}}
 
     def fake_upsert(recommend_date, rows, market):

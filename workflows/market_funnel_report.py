@@ -145,16 +145,20 @@ def _candidate_block(candidates: list[dict[str, Any]]) -> list[str]:
     ]
     for index, item in enumerate(visible[:30], start=1):
         triggers = " / ".join(str(x) for x in item.get("triggers", [])) or "-"
+        grade = item.get("entry_quality_grade", "-")
+        eq = _fmt_float(item.get("entry_quality_score"), 1)
+        amt = _fmt_float(item.get("avg_amount_20_yi"), 2)
+        close_str = _fmt_float(item.get("latest_close"), 3)
         rows.append(
             "| "
             f"{index} | {item.get('symbol', '-')} | {item.get('name', '-')} | "
-            f"{_fmt_float(item.get('score'))} | {_fmt_float(item.get('latest_close'), 3)} | {triggers} |"
+            f"{grade}({eq}) | {amt} | {_fmt_float(item.get('score'))} | {close_str} | {triggers} |"
         )
     return [
         "## Top 候选",
-        "| # | 代码 | 名称 | 分数 | 最新收盘 | 触发 |",
-        "| ---: | --- | --- | ---: | ---: | --- |",
-        *(rows or ["| - | - | - | - | - | 本次无买点确认候选 |"]),
+        "| # | 代码 | 名称 | 入场质量 | 20日均额(亿) | 量比/原始分 | 最新收盘 | 触发 |",
+        "| ---: | --- | --- | --- | ---: | ---: | ---: | --- |",
+        *(rows or ["| - | - | - | - | - | - | - | 本次无买点确认候选 |"]),
         "",
     ]
 

@@ -285,6 +285,34 @@ def _enrich_candidates_entry_context(
         item["action_label"] = "优先建仓" if actionable else "观察池"
 
 
+def _is_us_penny_or_spike(item: dict[str, Any]) -> bool:
+    close = item.get("latest_close")
+    if close is not None and float(close) < 5.0:
+        return True
+    if "成交额偏低" in str(item.get("entry_risk_flags") or ""):
+        return True
+    bias_20 = item.get("bias_20")
+    if bias_20 is not None and float(bias_20) > 15.0:
+        return True
+    raw_trigs = [str(t).lower() for t in (item.get("raw_triggers") or [])]
+    score = candidate_score_value(item.get("score"))
+    return score > 10.0 and any(t in ("sos", "evr") for t in raw_trigs)
+
+
+def _filter_and_rank_us_candidates(candidates: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    kept = [item for item in candidates if not _is_us_penny_or_spike(item)]
+    kept.sort(
+        key=lambda item: (
+            1 if item.get("actionable") else 0,
+            float(item.get("entry_quality_score") or 0.0),
+            float(item.get("avg_amount_20_yi") or 0.0),
+            -abs(float(item.get("bias_20") or 0.0)),
+        ),
+        reverse=True,
+    )
+    return kept, len(candidates) - len(kept)
+
+
 def _sorted_close_series(df: pd.DataFrame | None) -> pd.Series | None:
     if df is None or df.empty or "close" not in df.columns:
         return None
@@ -533,9 +561,14 @@ def run_funnel_for_ranked(
         bench_df=bench_df,
         market=runtime.spec.key,
     )
+    filtered_us_count = 0
+    if runtime.spec.key == "us":
+        raw_candidates, filtered_us_count = _filter_and_rank_us_candidates(raw_candidates)
     candidates = _cap_candidates_for_regime(raw_candidates, metrics)
     if metrics:
         metrics["actionable_count"] = sum(1 for item in candidates if item.get("actionable"))
+        if filtered_us_count:
+            metrics["us_filtered_count"] = filtered_us_count
     if len(candidates) < len(raw_candidates):
         print(f"[market-funnel] regime cap: kept={len(candidates)}/{len(raw_candidates)}")
     return metrics, candidates
