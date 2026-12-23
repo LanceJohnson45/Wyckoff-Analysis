@@ -20,7 +20,7 @@ import { databaseMarket, fetchDatabaseKline, fetchKlineViaTickFlow, fetchValueSn
 import { formatSignedPercent } from '@/lib/format'
 import { usePlanetMembership } from '@/lib/planet-membership-gate'
 import { avg } from '@/lib/math'
-import { EMPTY_PORTFOLIO, canPersistCloudPortfolio, requestPortfolio, type Portfolio, type Position } from '@/lib/portfolio-api'
+import { EMPTY_PORTFOLIO, canPersistCloudPortfolio, currencySymbol, requestPortfolio, type Portfolio, type Position } from '@/lib/portfolio-api'
 import { saveAnalysisHistory } from '@/lib/local-history'
 import { sourceLabel, VALUE_RULESET_VERSION, valueTraceMeta, type ValueScore, type ValueTone } from '@wyckoff/shared'
 import { buildValueDigest, buildValueScore, formatValuePercent, metricToneClass, numberTone, reverseNumberTone, signalClass, sortByValueRisk, valueDataQualityText, valueDataQualityTitle, valueScoreClass, valueUnavailableText, type ValueView } from '@/lib/value-analysis'
@@ -212,7 +212,7 @@ function useFullDiagnosisRunner() {
       setProgress({ step: 'llm', fetched: total, total })
       const newsMap = await fetchPortfolioNewsMap(entries, abort.signal)
       if (abort.signal.aborted) return
-      const prompt = buildFullPortfolioPrompt(entries, portfolio.free_cash, newsMap)
+      const prompt = buildFullPortfolioPrompt(entries, portfolio.free_cash, newsMap, portfolio.currency)
       const onDelta = (chunk: string) => {
         streamBuf.current += chunk
         scheduleStreamFlush(streamBuf, flushTimer, setStreamingReport)
@@ -706,7 +706,9 @@ function buildValuationLine(latest: number, snapshot: ValueSnapshot): string {
   return parts.length ? `估值参考（按报告期口径与最新价估算，非TTM一致预期）：${parts.join(' / ')}` : ''
 }
 
-function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number, newsMap: Map<string, PortfolioNewsEvent[]>): string {
+function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number, newsMap: Map<string, PortfolioNewsEvent[]>, currency?: string | null): string {
+  const cur = String(currency || 'CNY').toUpperCase()
+  const sym = currencySymbol(cur)
   const totalCost = entries.reduce((s, e) => s + Number(e.position.shares || 0) * Number(e.position.cost_price || 0), 0)
   const totalMarket = entries.reduce((s, e) => s + Number(e.position.shares || 0) * (e.kline[e.kline.length - 1]?.close || 0), 0)
 
@@ -730,7 +732,7 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number, ne
       : '近期官方公告/事件：近60日未获取到重大公告/财报事件'
     return [
       `## ${code} ${position.name || code}`,
-      `${shares}股 成本${cost.toFixed(2)} 最新${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
+      `${shares}股 成本${sym}${cost.toFixed(2)} 最新${sym}${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
       `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)} 60日高=${Math.max(...recent.map((d) => d.high)).toFixed(2)} 60日低=${Math.min(...recent.map((d) => d.low)).toFixed(2)}`,
       buildValueDigest(valueSnapshot),
       ...(valLine ? [valLine] : []),
@@ -744,9 +746,9 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number, ne
   const cashPct = totalAssets > 0 ? (freeCash / totalAssets) * 100 : 0
 
   const header = [
-    `# 账户概况（capital_scope=account_only）`,
+    `# 账户概况（capital_scope=account_only，币种=${cur}）`,
     `以下现金、持仓权重和总资产只代表当前证券账户，不代表用户全部可投资资产。`,
-    `现金 ¥${freeCash.toLocaleString()}（${cashPct.toFixed(1)}%）| 持仓 ${entries.length} 只 | 总成本 ¥${totalCost.toLocaleString()} | 总市值 ¥${totalMarket.toLocaleString()} | 整体盈亏 ${formatSignedPercent(totalPnl)}`,
+    `现金 ${sym}${freeCash.toLocaleString()}（${cashPct.toFixed(1)}%）| 持仓 ${entries.length} 只 | 总成本 ${sym}${totalCost.toLocaleString()} | 总市值 ${sym}${totalMarket.toLocaleString()} | 整体盈亏 ${formatSignedPercent(totalPnl)}`,
   ].join('\n')
 
   return [header, '', ...sections].join('\n\n')

@@ -788,10 +788,59 @@ async function fetchLiveCnOverview(): Promise<{ text: string | null; tradingOpen
   return { text: blocks.length ? blocks.join('\n\n') : null, tradingOpen: Boolean(mood?.tradingOpen) }
 }
 
+function curSym(raw: unknown): string {
+  const c = String(raw || 'CNY').toUpperCase()
+  return c === 'USD' ? '$' : c === 'HKD' ? 'HK$' : '¥'
+}
+
+async function execViewAllPortfolios(deps: ToolDeps, userId: string): Promise<string> {
+  const baseId = `USER_LIVE:${userId}`
+  const [pfResult, posResult] = await Promise.all([
+    deps.supabase
+      .from('portfolios')
+      .select('portfolio_id, label, currency, free_cash')
+      .or(`portfolio_id.eq.${baseId},portfolio_id.like.${baseId}:%`),
+    deps.supabase
+      .from('portfolio_positions')
+      .select('portfolio_id, code, name, shares, cost_price, buy_dt, stop_loss')
+      .or(`portfolio_id.eq.${baseId},portfolio_id.like.${baseId}:%`),
+  ])
+  const portfolios = pfResult.data || []
+  const positions = posResult.data || []
+  if (!portfolios.length && !positions.length) return execViewPortfolio(deps, userId)
+  const byPid = new Map<string, typeof positions>()
+  for (const p of positions) {
+    const pid = String(p.portfolio_id || baseId)
+    const arr = byPid.get(pid) ?? []
+    arr.push(p)
+    byPid.set(pid, arr)
+  }
+  const ordered = [...portfolios].sort((a, b) => Number(b.portfolio_id === baseId) - Number(a.portfolio_id === baseId))
+  const blocks: string[] = []
+  for (const pf of ordered) {
+    const pid = String(pf.portfolio_id)
+    const label = String(pf.label || (pid === baseId ? '默认账户' : pid.slice(baseId.length + 1)))
+    const cur = String(pf.currency || 'CNY').toUpperCase()
+    const sym = curSym(cur)
+    const cash = Number(pf.free_cash || 0)
+    const list = byPid.get(pid) ?? []
+    const totalCost = list.reduce((s, p) => s + Number(p.shares || 0) * Number(p.cost_price || 0), 0)
+    const lines = list.map((p) => {
+      const sl = p.stop_loss ? ` | 止损${sym}${Number(p.stop_loss).toFixed(2)}` : ''
+      return `- ${p.code} ${p.name || ''} | ${p.shares}股 | 成本${sym}${Number(p.cost_price).toFixed(2)} | 建仓${p.buy_dt || '未知'}${sl}`
+    })
+    blocks.push([
+      `【账户：${label}（${cur}）】持仓 ${list.length} 只 | 可用资金 ${sym}${cash.toLocaleString()} | 持仓成本合计 ${sym}${totalCost.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
+      ...(lines.length ? lines : ['- 当前无持仓']),
+    ].join('\n'))
+  }
+  return ['注：不同货币账户分别列示，切勿直接将人民币与美元金额相加。', '', ...blocks].join('\n')
+}
+
 function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
   return {
     search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
-    view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => execViewPortfolio(deps, userId) }),
+    view_portfolio: tool({ description: '查看用户全部证券账户的持仓列表、可用资金与各账户货币单位（CNY/USD/HKD，分账户独立列示）。', inputSchema: z.object({}), execute: () => execViewAllPortfolios(deps, userId) }),
     market_overview: tool({
       description: '查看当前/最新大盘行情信号（A股自动附带实时/竞价快照、上一复盘日收盘情绪与涨停生态、隔夜美股参考以及日线历史结构）；market 选 cn 看 A 股，选 us 看美股(SPY/QQQ/IWM)，默认 cn。',
       inputSchema: z.object({ market: z.enum(['cn', 'us']).nullable().optional() }),

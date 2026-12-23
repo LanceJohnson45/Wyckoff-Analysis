@@ -37,7 +37,16 @@ const PORTFOLIO_SCHEMA = z.object({
 })
 
 const ACCOUNT_ID_RE = /^[a-zA-Z0-9_-]{1,36}$/
-const ACCOUNT_NAME_SCHEMA = z.object({ name: z.string().trim().min(1).max(32), free_cash: z.number().min(0).finite().optional() })
+const CURRENCY_SCHEMA = z.enum(['CNY', 'USD', 'HKD'])
+const ACCOUNT_NAME_SCHEMA = z.object({
+  name: z.string().trim().min(1).max(32),
+  currency: CURRENCY_SCHEMA.optional(),
+  free_cash: z.number().min(0).finite().optional(),
+})
+const ACCOUNT_PATCH_SCHEMA = z.object({
+  name: z.string().trim().min(1).max(32).optional(),
+  currency: CURRENCY_SCHEMA.optional(),
+}).refine((v) => v.name !== undefined || v.currency !== undefined, { message: '缺少要更新的字段' })
 
 export function resolvePortfolioId(userId: string, account?: string | null): string | null {
   const id = String(account || '').trim()
@@ -62,19 +71,22 @@ portfolioRoutes.get('/accounts', async (c) => {
   const baseId = `USER_LIVE:${auth.userId}`
   const { data, error } = await supabase
     .from('portfolios')
-    .select('portfolio_id, label, free_cash, total_equity, updated_at')
+    .select('portfolio_id, label, currency, free_cash, total_equity, updated_at')
     .or(`portfolio_id.eq.${baseId},portfolio_id.like.${baseId}:%`)
   if (error) return c.json({ error: error.message }, 500)
   const rows = data || []
   const hasDefault = rows.some((r) => String(r.portfolio_id) === baseId)
   const accounts = [
-    ...(hasDefault ? [] : [{ id: 'default', name: '默认账户', free_cash: 0, total_equity: null, updated_at: null, is_default: true }]),
+    ...(hasDefault ? [] : [{ id: 'default', name: '默认账户', currency: 'CNY' as const, free_cash: 0, total_equity: null, updated_at: null, is_default: true }]),
     ...rows.map((r) => {
       const pid = String(r.portfolio_id)
       const isDefault = pid === baseId
+      const rawCur = String(r.currency || 'CNY').toUpperCase()
+      const currency = rawCur === 'USD' || rawCur === 'HKD' ? rawCur : 'CNY'
       return {
         id: accountIdFromPortfolioId(auth.userId, pid),
         name: String(r.label || (isDefault ? '默认账户' : accountIdFromPortfolioId(auth.userId, pid))),
+        currency,
         free_cash: Number(r.free_cash || 0),
         total_equity: r.total_equity == null ? null : Number(r.total_equity),
         updated_at: r.updated_at || null,
@@ -94,10 +106,11 @@ portfolioRoutes.post('/accounts', async (c) => {
   const id = randomUUID()
   const portfolioId = `USER_LIVE:${auth.userId}:${id}`
   const freeCash = parsed.data.free_cash ?? 0
+  const currency = parsed.data.currency ?? 'CNY'
   const now = new Date().toISOString()
-  const { error } = await supabase.from('portfolios').insert({ portfolio_id: portfolioId, label: parsed.data.name, free_cash: freeCash, updated_at: now })
+  const { error } = await supabase.from('portfolios').insert({ portfolio_id: portfolioId, label: parsed.data.name, currency, free_cash: freeCash, updated_at: now })
   if (error) return c.json({ error: error.message }, 500)
-  return c.json({ account: { id, name: parsed.data.name, free_cash: freeCash, total_equity: null, updated_at: now, is_default: false } }, 201)
+  return c.json({ account: { id, name: parsed.data.name, currency, free_cash: freeCash, total_equity: null, updated_at: now, is_default: false } }, 201)
 })
 
 portfolioRoutes.patch('/accounts/:id', async (c) => {
@@ -105,17 +118,25 @@ portfolioRoutes.patch('/accounts/:id', async (c) => {
   const rawId = c.req.param('id')
   const portfolioId = resolvePortfolioId(auth.userId, rawId)
   if (!portfolioId) return c.json({ error: '账户 ID 无效' }, 400)
-  const parsed = ACCOUNT_NAME_SCHEMA.safeParse(await c.req.json().catch(() => null))
-  if (!parsed.success) return c.json({ error: '账户名称无效（1-32字）' }, 400)
+  const parsed = ACCOUNT_PATCH_SCHEMA.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: '账户信息无效（名称1-32字，货币仅限 CNY/USD/HKD）' }, 400)
   const supabase = createUserSupabase(c.env, auth.accessToken)
   if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
-  const { data, error } = await supabase.from('portfolios').update({ label: parsed.data.name, updated_at: new Date().toISOString() }).eq('portfolio_id', portfolioId).select('portfolio_id')
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  if (parsed.data.name !== undefined) patch.label = parsed.data.name
+  if (parsed.data.currency !== undefined) patch.currency = parsed.data.currency
+  const { data, error } = await supabase.from('portfolios').update(patch).eq('portfolio_id', portfolioId).select('portfolio_id')
   if (error) return c.json({ error: error.message }, 500)
   if (!(data || []).length && portfolioId === `USER_LIVE:${auth.userId}`) {
-    const ins = await supabase.from('portfolios').insert({ portfolio_id: portfolioId, label: parsed.data.name, free_cash: 0 })
+    const ins = await supabase.from('portfolios').insert({
+      portfolio_id: portfolioId,
+      label: parsed.data.name ?? '默认账户',
+      currency: parsed.data.currency ?? 'CNY',
+      free_cash: 0,
+    })
     if (ins.error) return c.json({ error: ins.error.message }, 500)
   }
-  return c.json({ ok: true, id: rawId, name: parsed.data.name })
+  return c.json({ ok: true, id: rawId, name: parsed.data.name, currency: parsed.data.currency })
 })
 
 portfolioRoutes.delete('/accounts/:id', async (c) => {
@@ -205,15 +226,18 @@ export function parsePortfolioInput(raw: unknown):
 async function loadPortfolio(supabase: ReturnType<typeof createUserSupabase>, userId: string, account?: string | null) {
   const portfolioId = resolvePortfolioId(userId, account) || `USER_LIVE:${userId}`
   const [portfolioResult, positionsResult] = await Promise.all([
-    supabase.from('portfolios').select('free_cash, total_equity, updated_at').eq('portfolio_id', portfolioId).maybeSingle(),
+    supabase.from('portfolios').select('currency, free_cash, total_equity, updated_at').eq('portfolio_id', portfolioId).maybeSingle(),
     supabase.from('portfolio_positions').select('code, name, shares, cost_price, buy_dt').eq('portfolio_id', portfolioId).order('buy_dt', { ascending: false }),
   ])
   const positions = z.array(POSITION_SCHEMA).safeParse(positionsResult.data || [])
+  const rawCur = String(portfolioResult.data?.currency || 'CNY').toUpperCase()
+  const currency = rawCur === 'USD' || rawCur === 'HKD' ? rawCur : 'CNY'
   const error = portfolioResult.error?.message || positionsResult.error?.message ||
     (positions.success ? '' : 'Stored portfolio data is invalid')
   return {
     error,
     portfolio: {
+      currency,
       free_cash: Number(portfolioResult.data?.free_cash || 0),
       total_equity: portfolioResult.data?.total_equity == null ? null : Number(portfolioResult.data.total_equity),
       valuation_updated_at: portfolioResult.data?.updated_at || null,

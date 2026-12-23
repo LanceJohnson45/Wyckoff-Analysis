@@ -6,8 +6,9 @@ import {
   createPortfolioAccount,
   deletePortfolioAccount,
   listPortfolioAccounts,
-  renamePortfolioAccount,
+  updatePortfolioAccount,
   type PortfolioAccount,
+  type PortfolioCurrency,
 } from '@/lib/portfolio-api'
 
 async function getToken(): Promise<string> {
@@ -28,6 +29,7 @@ export function PortfolioAccountBar({
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
+  const [newCurrency, setNewCurrency] = useState<PortfolioCurrency>('CNY')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [err, setErr] = useState('')
@@ -39,7 +41,8 @@ export function PortfolioAccountBar({
   })
 
   const createMut = useMutation({
-    mutationFn: async (name: string) => createPortfolioAccount(await getToken(), name),
+    mutationFn: async ({ name, currency }: { name: string; currency: PortfolioCurrency }) =>
+      createPortfolioAccount(await getToken(), name, currency),
     onSuccess: (acc) => {
       setCreating(false)
       setNewName('')
@@ -50,15 +53,17 @@ export function PortfolioAccountBar({
     onError: (e) => setErr(e instanceof Error ? e.message : '创建失败'),
   })
 
-  const renameMut = useMutation({
-    mutationFn: async ({ id, name }: { id: string; name: string }) => renamePortfolioAccount(await getToken(), id, name),
+  const updateMut = useMutation({
+    mutationFn: async ({ id, patch }: { id: string; patch: { name?: string; currency?: PortfolioCurrency } }) =>
+      updatePortfolioAccount(await getToken(), id, patch),
     onSuccess: () => {
       setEditingId(null)
       setEditName('')
       setErr('')
       void qc.invalidateQueries({ queryKey: ['portfolio-accounts', userId] })
+      void qc.invalidateQueries({ queryKey: ['portfolio', userId, activeId] })
     },
-    onError: (e) => setErr(e instanceof Error ? e.message : '重命名失败'),
+    onError: (e) => setErr(e instanceof Error ? e.message : '更新失败'),
   })
 
   const deleteMut = useMutation({
@@ -72,20 +77,20 @@ export function PortfolioAccountBar({
   })
 
   const accounts: PortfolioAccount[] = accountsQuery.data ?? [
-    { id: 'default', name: '默认账户', free_cash: 0, is_default: true },
+    { id: 'default', name: '默认账户', currency: 'CNY', free_cash: 0, is_default: true },
   ]
   const current = accounts.find((a) => a.id === activeId) ?? accounts[0]
 
   const submitCreate = () => {
     const name = newName.trim()
     if (!name) return
-    createMut.mutate(name)
+    createMut.mutate({ name, currency: newCurrency })
   }
 
   const submitRename = () => {
     const name = editName.trim()
     if (!editingId || !name) return
-    renameMut.mutate({ id: editingId, name })
+    updateMut.mutate({ id: editingId, patch: { name } })
   }
 
   return (
@@ -117,28 +122,39 @@ export function PortfolioAccountBar({
               key={acc.id}
               type="button"
               onClick={() => onSelect(acc.id)}
-              className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                 active
                   ? 'border-primary bg-primary/10 font-semibold text-primary'
                   : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
-              {acc.name}
+              <span>{acc.name}</span>
+              <span className="rounded bg-muted px-1 py-0 text-[10px] font-normal text-muted-foreground">{acc.currency}</span>
             </button>
           )
         })}
 
         {creating ? (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-0.5">
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-0.5">
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') submitCreate(); if (e.key === 'Escape') setCreating(false) }}
               placeholder="如：东方财富 / 盈透"
-              className="w-32 bg-transparent text-xs outline-none"
+              className="w-28 bg-transparent text-xs outline-none"
               maxLength={32}
               autoFocus
             />
+            <select
+              value={newCurrency}
+              onChange={(e) => setNewCurrency(e.target.value as PortfolioCurrency)}
+              className="rounded border border-border bg-background px-1 py-0 text-[11px]"
+              aria-label="账户币种"
+            >
+              <option value="CNY">CNY</option>
+              <option value="USD">USD</option>
+              <option value="HKD">HKD</option>
+            </select>
             <button type="button" onClick={submitCreate} disabled={createMut.isPending} className="text-emerald-600 hover:opacity-80" aria-label="创建"><Check size={12} /></button>
             <button type="button" onClick={() => { setCreating(false); setNewName('') }} className="text-muted-foreground hover:text-foreground" aria-label="取消"><X size={12} /></button>
           </span>
@@ -154,6 +170,17 @@ export function PortfolioAccountBar({
 
         {current && (
           <div className="ml-auto flex items-center gap-1.5 text-xs">
+            <select
+              value={current.currency}
+              onChange={(e) => updateMut.mutate({ id: current.id, patch: { currency: e.target.value as PortfolioCurrency } })}
+              disabled={updateMut.isPending}
+              className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px]"
+              aria-label="切换当前账户币种"
+            >
+              <option value="CNY">CNY (¥)</option>
+              <option value="USD">USD ($)</option>
+              <option value="HKD">HKD (HK$)</option>
+            </select>
             <button
               type="button"
               onClick={() => { setEditingId(current.id); setEditName(current.name) }}

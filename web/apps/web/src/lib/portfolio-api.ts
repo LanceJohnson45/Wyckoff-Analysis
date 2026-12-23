@@ -19,7 +19,16 @@ const positionSchema = z.object({
   ),
 })
 
+const currencySchema = z.enum(['CNY', 'USD', 'HKD'])
+export type PortfolioCurrency = z.infer<typeof currencySchema>
+
+export function currencySymbol(currency?: string | null): string {
+  const c = String(currency || 'CNY').toUpperCase()
+  return c === 'USD' ? '$' : c === 'HKD' ? 'HK$' : '¥'
+}
+
 const portfolioSchema = z.object({
+  currency: currencySchema.optional(),
   free_cash: z.number(),
   total_equity: z.number().nullable().optional(),
   valuation_updated_at: z.string().nullable().optional(),
@@ -32,6 +41,7 @@ const errorSchema = z.object({ error: z.string() })
 const accountSchema = z.object({
   id: z.string(),
   name: z.string(),
+  currency: currencySchema.default('CNY'),
   free_cash: z.number(),
   total_equity: z.number().nullable().optional(),
   updated_at: z.string().nullable().optional(),
@@ -68,11 +78,11 @@ export async function listPortfolioAccounts(accessToken: string): Promise<Portfo
   return parsed.data.accounts
 }
 
-export async function createPortfolioAccount(accessToken: string, name: string, freeCash = 0): Promise<PortfolioAccount> {
+export async function createPortfolioAccount(accessToken: string, name: string, currency: PortfolioCurrency = 'CNY', freeCash = 0): Promise<PortfolioAccount> {
   const response = await fetch(apiUrl('/api/portfolio/accounts'), {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, free_cash: freeCash }),
+    body: JSON.stringify({ name, currency, free_cash: freeCash }),
   })
   const payload = await response.json().catch(() => null)
   if (!response.ok) {
@@ -84,16 +94,16 @@ export async function createPortfolioAccount(accessToken: string, name: string, 
   return parsed.data.account
 }
 
-export async function renamePortfolioAccount(accessToken: string, id: string, name: string): Promise<void> {
+export async function updatePortfolioAccount(accessToken: string, id: string, patch: { name?: string; currency?: PortfolioCurrency }): Promise<void> {
   const response = await fetch(apiUrl(`/api/portfolio/accounts/${encodeURIComponent(id)}`), {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(patch),
   })
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
     const message = errorSchema.safeParse(payload)
-    throw new Error(message.success ? message.data.error : '重命名账户失败')
+    throw new Error(message.success ? message.data.error : '更新账户失败')
   }
 }
 
