@@ -2,7 +2,9 @@ name: US Daily Market Data
 
 on:
   schedule:
-    - cron: "23 0 * * 2-6"
+    # 美东 16:30 收盘后 30 分钟触发（冬令时北京 05:30 / 夏令时北京 04:30）
+    - cron: "30 16 * * 1-5"
+      timezone: America/New_York
       timezone: America/New_York
   workflow_dispatch:
     inputs:
