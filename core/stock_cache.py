@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
 import json
 import os
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import numpy as np
@@ -508,6 +509,13 @@ def upsert_cache_data(
 
     if postgres_enabled():
         payload = df.copy()
+        if re.fullmatch(r"\d{6}", str(symbol).strip()) and {"amount", "volume", "close"}.issubset(payload.columns):
+            amt = pd.to_numeric(payload["amount"], errors="coerce")
+            vol = pd.to_numeric(payload["volume"], errors="coerce")
+            cls = pd.to_numeric(payload["close"], errors="coerce")
+            lot_mask = (amt > 0) & (vol > 0) & (cls > 0) & ((amt / (vol * cls)).between(30.0, 300.0))
+            if lot_mask.any():
+                payload.loc[lot_mask, "volume"] = vol.loc[lot_mask] * 100.0
         payload["date"] = payload["date"].astype(str)
         payload["symbol"] = symbol
         payload["adjust"] = adjust
