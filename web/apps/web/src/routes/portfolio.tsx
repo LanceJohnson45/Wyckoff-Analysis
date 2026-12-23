@@ -210,7 +210,9 @@ function useFullDiagnosisRunner() {
 
       setResult(buildDiagnosisResult(entries, '', portfolio.free_cash))
       setProgress({ step: 'llm', fetched: total, total })
-      const prompt = buildFullPortfolioPrompt(entries, portfolio.free_cash)
+      const newsMap = await fetchPortfolioNewsMap(entries, abort.signal)
+      if (abort.signal.aborted) return
+      const prompt = buildFullPortfolioPrompt(entries, portfolio.free_cash, newsMap)
       const onDelta = (chunk: string) => {
         streamBuf.current += chunk
         scheduleStreamFlush(streamBuf, flushTimer, setStreamingReport)
@@ -656,7 +658,55 @@ function PnLTable({ positions, stats }: { positions: PositionPnL[]; stats: FullD
   )
 }
 
-function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number): string {
+interface PortfolioNewsEvent {
+  date?: string
+  trade_date?: string
+  title?: string
+  label?: string
+  category?: string
+  source?: string
+}
+
+async function fetchPortfolioNewsMap(entries: PositionEntry[], signal: AbortSignal): Promise<Map<string, PortfolioNewsEvent[]>> {
+  const map = new Map<string, PortfolioNewsEvent[]>()
+  const { data: { session } } = await supabase.auth.getSession()
+  const headers: Record<string, string> = session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}
+  await Promise.all(entries.map(async ({ position, kline }) => {
+    const code = normalizeCode(position.code)
+    const recent = kline.slice(-60)
+    const start = recent[0]?.date
+    const end = recent.at(-1)?.date
+    if (!code || !start || !end || signal.aborted) return
+    const query = new URLSearchParams({ code, start, end, sessions: recent.map((d) => d.date).join(',') })
+    if (position.name) query.set('name', position.name)
+    try {
+      const resp = await fetch(`/api/news-events?${query}`, { signal, headers })
+      if (!resp.ok) return
+      const payload = await resp.json() as { events?: PortfolioNewsEvent[] }
+      if (Array.isArray(payload.events) && payload.events.length > 0) {
+        map.set(code, payload.events.slice(-5).reverse())
+      }
+    } catch {
+      // Non-blocking: missing news must not abort portfolio diagnosis.
+    }
+  }))
+  return map
+}
+
+function buildValuationLine(latest: number, snapshot: ValueSnapshot): string {
+  const m = snapshot.metrics
+  if (!m || !Number.isFinite(latest) || latest <= 0) return ''
+  const parts: string[] = []
+  if (m.eps_basic != null && m.eps_basic > 0) parts.push(`PE≈${(latest / m.eps_basic).toFixed(1)}`)
+  if (m.bps != null && m.bps > 0) parts.push(`PB≈${(latest / m.bps).toFixed(2)}`)
+  if (m.ocfps != null && m.ocfps > 0 && m.operating_cash_to_revenue != null && m.operating_cash_to_revenue > 0) {
+    const rps = m.ocfps / (m.operating_cash_to_revenue / 100)
+    if (rps > 0) parts.push(`PS≈${(latest / rps).toFixed(2)}`)
+  }
+  return parts.length ? `估值参考（按报告期口径与最新价估算，非TTM一致预期）：${parts.join(' / ')}` : ''
+}
+
+function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number, newsMap: Map<string, PortfolioNewsEvent[]>): string {
   const totalCost = entries.reduce((s, e) => s + Number(e.position.shares || 0) * Number(e.position.cost_price || 0), 0)
   const totalMarket = entries.reduce((s, e) => s + Number(e.position.shares || 0) * (e.kline[e.kline.length - 1]?.close || 0), 0)
 
@@ -673,11 +723,18 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number): s
     const ma5 = avg(kline.slice(-5).map((d) => d.close))
     const ma20 = avg(kline.slice(-20).map((d) => d.close))
     const csv = recent.map((d) => [d.date, d.close.toFixed(2), Math.round(d.volume)].join(',')).join('\n')
+    const valLine = buildValuationLine(latest, valueSnapshot)
+    const events = newsMap.get(code) ?? []
+    const newsLine = events.length
+      ? `近期官方公告/事件（近60日，最多5条）：\n${events.map((ev) => `- ${ev.trade_date || ev.date || ''} [${ev.category || ev.source || 'event'}] ${ev.title || ev.label || ''}`).join('\n')}`
+      : '近期官方公告/事件：近60日未获取到重大公告/财报事件'
     return [
       `## ${code} ${position.name || code}`,
-      `${shares}股 成本¥${cost.toFixed(2)} 最新¥${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
+      `${shares}股 成本${cost.toFixed(2)} 最新${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
       `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)} 60日高=${Math.max(...recent.map((d) => d.high)).toFixed(2)} 60日低=${Math.min(...recent.map((d) => d.low)).toFixed(2)}`,
       buildValueDigest(valueSnapshot),
+      ...(valLine ? [valLine] : []),
+      newsLine,
       '```csv\ndate,close,volume', csv, '```',
     ].join('\n')
   })
