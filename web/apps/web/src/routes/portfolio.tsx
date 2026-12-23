@@ -11,6 +11,7 @@ import { streamLLMResponseWithFallback } from '@/lib/llm-stream'
 import { clearStreamFlush, scheduleStreamFlush } from '@/lib/stream-render'
 import { MarkdownContent } from '@/components/markdown'
 import { UpgradeNotice } from '@/components/upgrade-notice'
+import { PortfolioAccountBar } from '@/components/portfolio-account-bar'
 import { PlanetMembershipHint } from '@/components/planet-membership-cta'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { TICKFLOW_PURCHASE, isSupportedPortfolioCode, isValidBuyDt, normalizeCode, normalizePortfolioCode } from '@wyckoff/shared'
@@ -68,10 +69,10 @@ interface PortfolioHistoryPayload {
   }
 }
 
-async function portfolioApi(method: 'GET' | 'PUT', portfolio?: Portfolio): Promise<Portfolio> {
+async function portfolioApi(method: 'GET' | 'PUT', portfolio?: Portfolio, accountId?: string): Promise<Portfolio> {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('登录已失效，请重新登录')
-  return requestPortfolio(method, session.access_token, portfolio)
+  return requestPortfolio(method, session.access_token, portfolio, fetch, accountId)
 }
 
 export function PortfolioPage() {
@@ -82,7 +83,8 @@ export function PortfolioPage() {
 function PortfolioPageContent() {
   const { t } = usePreferences()
   const user = useAuthStore((s) => s.user)
-  const portfolioData = usePortfolioData(user?.id)
+  const [accountId, setAccountId] = useState('default')
+  const portfolioData = usePortfolioData(user?.id, accountId)
   const fullDiag = useFullDiagnosisRunner()
   const [manualPortfolio, setManualPortfolio] = useState<Portfolio>(EMPTY_PORTFOLIO)
   const [databaseDraft, setDatabaseDraft] = useState<Portfolio>(EMPTY_PORTFOLIO)
@@ -101,6 +103,17 @@ function PortfolioPageContent() {
   return (
     <div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5 p-3 [overflow-wrap:anywhere] sm:p-6">
       <PageHeader />
+      {portfolioData.isPlanetMember && user?.id && (
+        <PortfolioAccountBar
+          userId={user.id}
+          activeId={accountId}
+          onSelect={(id) => {
+            portfolioData.resetSave()
+            setDatabaseDraft(EMPTY_PORTFOLIO)
+            setAccountId(id)
+          }}
+        />
+      )}
       {portfolioData.loadError && <UpgradeNotice message={portfolioData.loadError} />}
       {fullDiag.error === 'missing-model' ? (
         <Link className="text-sm text-primary underline" to="/settings#model">{t('portfolio.missingModel')}</Link>
@@ -136,15 +149,15 @@ function PortfolioPageContent() {
   )
 }
 
-function usePortfolioData(userId: string | undefined) {
+function usePortfolioData(userId: string | undefined, accountId: string) {
   const membership = usePlanetMembership(userId)
   const portfolio = useQuery({
-    queryKey: ['portfolio', userId],
-    queryFn: () => portfolioApi('GET'),
+    queryKey: ['portfolio', userId, accountId],
+    queryFn: () => portfolioApi('GET', undefined, accountId),
     enabled: !!userId && membership.data?.isActive === true,
   })
   const saveMutation = useMutation({
-    mutationFn: (draft: Portfolio) => portfolioApi('PUT', draft),
+    mutationFn: (draft: Portfolio) => portfolioApi('PUT', draft, accountId),
     onSuccess: (saved) => portfolio.refetch().then(() => saved),
   })
   const isPlanetMember = membership.data?.isActive === true

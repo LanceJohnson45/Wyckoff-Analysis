@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
 import { normalizePortfolioCode, refreshPortfolioTotalEquity, isValidBuyDt } from '@wyckoff/shared'
 import { authMiddleware, createUserSupabase, type AuthContext } from '../middleware/auth'
 import { isActivePlanetMember } from '../middleware/planet-membership'
@@ -35,39 +36,141 @@ const PORTFOLIO_SCHEMA = z.object({
   positions: z.array(POSITION_SCHEMA).max(100),
 })
 
+const ACCOUNT_ID_RE = /^[a-zA-Z0-9_-]{1,36}$/
+const ACCOUNT_NAME_SCHEMA = z.object({ name: z.string().trim().min(1).max(32), free_cash: z.number().min(0).finite().optional() })
+
+export function resolvePortfolioId(userId: string, account?: string | null): string | null {
+  const id = String(account || '').trim()
+  if (!id || id === 'default') return `USER_LIVE:${userId}`
+  if (!ACCOUNT_ID_RE.test(id)) return null
+  return `USER_LIVE:${userId}:${id}`
+}
+
+function accountIdFromPortfolioId(userId: string, portfolioId: string): string {
+  const prefix = `USER_LIVE:${userId}:`
+  return portfolioId.startsWith(prefix) ? portfolioId.slice(prefix.length) : 'default'
+}
+
 export const portfolioRoutes = new Hono<PortfolioBindings>()
 
 portfolioRoutes.use('*', authMiddleware)
 
-portfolioRoutes.get('/', async (c) => {
+portfolioRoutes.get('/accounts', async (c) => {
   const auth = c.get('auth')
   const supabase = createUserSupabase(c.env, auth.accessToken)
   if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
-  const result = await loadPortfolio(supabase, auth.userId)
+  const baseId = `USER_LIVE:${auth.userId}`
+  const { data, error } = await supabase
+    .from('portfolios')
+    .select('portfolio_id, label, free_cash, total_equity, updated_at')
+    .or(`portfolio_id.eq.${baseId},portfolio_id.like.${baseId}:%`)
+  if (error) return c.json({ error: error.message }, 500)
+  const rows = data || []
+  const hasDefault = rows.some((r) => String(r.portfolio_id) === baseId)
+  const accounts = [
+    ...(hasDefault ? [] : [{ id: 'default', name: '默认账户', free_cash: 0, total_equity: null, updated_at: null, is_default: true }]),
+    ...rows.map((r) => {
+      const pid = String(r.portfolio_id)
+      const isDefault = pid === baseId
+      return {
+        id: accountIdFromPortfolioId(auth.userId, pid),
+        name: String(r.label || (isDefault ? '默认账户' : accountIdFromPortfolioId(auth.userId, pid))),
+        free_cash: Number(r.free_cash || 0),
+        total_equity: r.total_equity == null ? null : Number(r.total_equity),
+        updated_at: r.updated_at || null,
+        is_default: isDefault,
+      }
+    }),
+  ].sort((a, b) => Number(b.is_default) - Number(a.is_default))
+  return c.json({ accounts })
+})
+
+portfolioRoutes.post('/accounts', async (c) => {
+  const auth = c.get('auth')
+  const parsed = ACCOUNT_NAME_SCHEMA.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: '账户名称无效（1-32字）' }, 400)
+  const supabase = createUserSupabase(c.env, auth.accessToken)
+  if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
+  const id = randomUUID()
+  const portfolioId = `USER_LIVE:${auth.userId}:${id}`
+  const freeCash = parsed.data.free_cash ?? 0
+  const now = new Date().toISOString()
+  const { error } = await supabase.from('portfolios').insert({ portfolio_id: portfolioId, label: parsed.data.name, free_cash: freeCash, updated_at: now })
+  if (error) return c.json({ error: error.message }, 500)
+  return c.json({ account: { id, name: parsed.data.name, free_cash: freeCash, total_equity: null, updated_at: now, is_default: false } }, 201)
+})
+
+portfolioRoutes.patch('/accounts/:id', async (c) => {
+  const auth = c.get('auth')
+  const rawId = c.req.param('id')
+  const portfolioId = resolvePortfolioId(auth.userId, rawId)
+  if (!portfolioId) return c.json({ error: '账户 ID 无效' }, 400)
+  const parsed = ACCOUNT_NAME_SCHEMA.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: '账户名称无效（1-32字）' }, 400)
+  const supabase = createUserSupabase(c.env, auth.accessToken)
+  if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
+  const { data, error } = await supabase.from('portfolios').update({ label: parsed.data.name, updated_at: new Date().toISOString() }).eq('portfolio_id', portfolioId).select('portfolio_id')
+  if (error) return c.json({ error: error.message }, 500)
+  if (!(data || []).length && portfolioId === `USER_LIVE:${auth.userId}`) {
+    const ins = await supabase.from('portfolios').insert({ portfolio_id: portfolioId, label: parsed.data.name, free_cash: 0 })
+    if (ins.error) return c.json({ error: ins.error.message }, 500)
+  }
+  return c.json({ ok: true, id: rawId, name: parsed.data.name })
+})
+
+portfolioRoutes.delete('/accounts/:id', async (c) => {
+  const auth = c.get('auth')
+  const rawId = c.req.param('id')
+  if (!rawId || rawId === 'default') return c.json({ error: '默认账户不可删除' }, 400)
+  const portfolioId = resolvePortfolioId(auth.userId, rawId)
+  if (!portfolioId) return c.json({ error: '账户 ID 无效' }, 400)
+  const supabase = createUserSupabase(c.env, auth.accessToken)
+  if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
+  const delPos = await supabase.from('portfolio_positions').delete().eq('portfolio_id', portfolioId)
+  if (delPos.error) return c.json({ error: delPos.error.message }, 500)
+  const delAcc = await supabase.from('portfolios').delete().eq('portfolio_id', portfolioId).select('portfolio_id')
+  if (delAcc.error) return c.json({ error: delAcc.error.message }, 500)
+  return c.json({ ok: true })
+})
+
+portfolioRoutes.get('/', async (c) => {
+  const auth = c.get('auth')
+  const account = c.req.query('account')
+  const portfolioId = resolvePortfolioId(auth.userId, account)
+  if (!portfolioId) return c.json({ error: '账户 ID 无效' }, 400)
+  const supabase = createUserSupabase(c.env, auth.accessToken)
+  if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
+  const result = await loadPortfolio(supabase, auth.userId, account)
   return result.error ? c.json({ error: result.error }, 500) : c.json(result.portfolio)
 })
 
 portfolioRoutes.put('/', async (c) => {
   const auth = c.get('auth')
+  const account = c.req.query('account')
+  const portfolioId = resolvePortfolioId(auth.userId, account)
+  if (!portfolioId) return c.json({ error: '账户 ID 无效' }, 400)
   const body = parsePortfolioInput(await c.req.json().catch(() => null))
   if ('error' in body) return c.json(body, 400)
 
   const supabase = createUserSupabase(c.env, auth.accessToken)
   if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
-  const error = await savePortfolio(supabase, auth.userId, body.data)
+  const error = await savePortfolio(supabase, auth.userId, body.data, account)
   if (error) return c.json({ error }, 500)
-  const valuation = await refreshPortfolioTotalEquity(
-    { supabase, fetch: globalThis.fetch, market: c.env.MARKET },
-    auth.userId,
-    {
-      quoteEndpoint: `${(c.env.TICKFLOW_API_BASE || 'https://api.tickflow.org').replace(/\/$/, '')}/v1/quotes`,
-      cnyRates: {
-        HKD: positiveRate(c.env.PORTFOLIO_HKD_CNY_RATE),
-        USD: positiveRate(c.env.PORTFOLIO_USD_CNY_RATE),
-      },
-    },
-  )
-  const result = await loadPortfolio(supabase, auth.userId)
+  const isDefault = portfolioId === `USER_LIVE:${auth.userId}`
+  const valuation = isDefault
+    ? await refreshPortfolioTotalEquity(
+        { supabase, fetch: globalThis.fetch, market: c.env.MARKET },
+        auth.userId,
+        {
+          quoteEndpoint: `${(c.env.TICKFLOW_API_BASE || 'https://api.tickflow.org').replace(/\/$/, '')}/v1/quotes`,
+          cnyRates: {
+            HKD: positiveRate(c.env.PORTFOLIO_HKD_CNY_RATE),
+            USD: positiveRate(c.env.PORTFOLIO_USD_CNY_RATE),
+          },
+        },
+      )
+    : { ok: true as const }
+  const result = await loadPortfolio(supabase, auth.userId, account)
   if (result.error) return c.json({ error: result.error }, 500)
   return c.json({
     ...result.portfolio,
@@ -96,8 +199,8 @@ export function parsePortfolioInput(raw: unknown):
   return { data: { ...parsed.data, positions } }
 }
 
-async function loadPortfolio(supabase: ReturnType<typeof createUserSupabase>, userId: string) {
-  const portfolioId = `USER_LIVE:${userId}`
+async function loadPortfolio(supabase: ReturnType<typeof createUserSupabase>, userId: string, account?: string | null) {
+  const portfolioId = resolvePortfolioId(userId, account) || `USER_LIVE:${userId}`
   const [portfolioResult, positionsResult] = await Promise.all([
     supabase.from('portfolios').select('free_cash, total_equity, updated_at').eq('portfolio_id', portfolioId).maybeSingle(),
     supabase.from('portfolio_positions').select('code, name, shares, cost_price, buy_dt').eq('portfolio_id', portfolioId).order('buy_dt', { ascending: false }),
@@ -125,8 +228,9 @@ export async function savePortfolio(
   supabase: ReturnType<typeof createUserSupabase>,
   userId: string,
   portfolio: z.infer<typeof PORTFOLIO_SCHEMA>,
+  account?: string | null,
 ): Promise<string> {
-  const portfolioId = `USER_LIVE:${userId}`
+  const portfolioId = resolvePortfolioId(userId, account) || `USER_LIVE:${userId}`
   const { data: existing, error: readError } = await supabase
     .from('portfolio_positions')
     .select('code')

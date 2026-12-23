@@ -29,8 +29,18 @@ const portfolioSchema = z.object({
 
 const errorSchema = z.object({ error: z.string() })
 
+const accountSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  free_cash: z.number(),
+  total_equity: z.number().nullable().optional(),
+  updated_at: z.string().nullable().optional(),
+  is_default: z.boolean(),
+})
+
 export type Position = z.infer<typeof positionSchema>
 export type Portfolio = z.infer<typeof portfolioSchema>
+export type PortfolioAccount = z.infer<typeof accountSchema>
 
 export const EMPTY_PORTFOLIO: Portfolio = { free_cash: 0, total_equity: null, positions: [] }
 
@@ -39,13 +49,74 @@ export function canPersistCloudPortfolio(loaded: Portfolio | undefined): boolean
   return loaded != null
 }
 
+function accountQuery(accountId?: string): string {
+  const id = String(accountId || '').trim()
+  return id && id !== 'default' ? `?account=${encodeURIComponent(id)}` : ''
+}
+
+export async function listPortfolioAccounts(accessToken: string): Promise<PortfolioAccount[]> {
+  const response = await fetch(apiUrl('/api/portfolio/accounts'), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = errorSchema.safeParse(payload)
+    throw new Error(message.success ? message.data.error : '读取账户列表失败')
+  }
+  const parsed = z.object({ accounts: z.array(accountSchema) }).safeParse(payload)
+  if (!parsed.success) throw new Error('账户列表格式异常')
+  return parsed.data.accounts
+}
+
+export async function createPortfolioAccount(accessToken: string, name: string, freeCash = 0): Promise<PortfolioAccount> {
+  const response = await fetch(apiUrl('/api/portfolio/accounts'), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, free_cash: freeCash }),
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = errorSchema.safeParse(payload)
+    throw new Error(message.success ? message.data.error : '创建账户失败')
+  }
+  const parsed = z.object({ account: accountSchema }).safeParse(payload)
+  if (!parsed.success) throw new Error('创建账户响应异常')
+  return parsed.data.account
+}
+
+export async function renamePortfolioAccount(accessToken: string, id: string, name: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/portfolio/accounts/${encodeURIComponent(id)}`), {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    const message = errorSchema.safeParse(payload)
+    throw new Error(message.success ? message.data.error : '重命名账户失败')
+  }
+}
+
+export async function deletePortfolioAccount(accessToken: string, id: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/portfolio/accounts/${encodeURIComponent(id)}`), {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    const message = errorSchema.safeParse(payload)
+    throw new Error(message.success ? message.data.error : '删除账户失败')
+  }
+}
+
 export async function requestPortfolio(
   method: 'GET' | 'PUT',
   accessToken: string,
   portfolio?: Portfolio,
   fetcher: typeof fetch = fetch,
+  accountId?: string,
 ): Promise<Portfolio> {
-  const response = await fetcher(apiUrl('/api/portfolio'), {
+  const response = await fetcher(apiUrl(`/api/portfolio${accountQuery(accountId)}` as `/api/${string}`), {
     method,
     headers: {
       Authorization: `Bearer ${accessToken}`,
