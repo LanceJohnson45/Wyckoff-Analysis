@@ -63,6 +63,17 @@ describe('portfolio API input', () => {
 
     expect(duplicate).toEqual({ error: 'Duplicate position code' })
     expect(fractional).toHaveProperty('error', 'Invalid portfolio')
+
+    const usFractional = parsePortfolioInput({
+      free_cash: 712.96,
+      positions: [{ code: 'QQQM', name: '纳斯达克100', shares: 10.0055, cost_price: 296.62, buy_dt: '2026-07-23' }],
+    })
+    expect(usFractional).toEqual({
+      data: {
+        free_cash: 712.96,
+        positions: [{ code: 'QQQM.US', name: '纳斯达克100', shares: 10.0055, cost_price: 296.62, buy_dt: '2026-07-23' }],
+      },
+    })
   })
 
   it('normalizes HK/US codes and rejects bare short digits', () => {
