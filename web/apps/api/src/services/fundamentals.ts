@@ -77,14 +77,15 @@ interface SecFact {
 const VALID_FORMS = new Set(['10-K', '10-Q', '20-F', '6-K'])
 
 function pickGaapSeries(gaap: Record<string, { units?: Record<string, SecFact[]> }>, tags: string[], unit = 'USD'): SecFact[] {
+  const merged: SecFact[] = []
   for (const tag of tags) {
     const raw = gaap[tag]?.units?.[unit]
-    if (Array.isArray(raw) && raw.length > 0) {
-      const valid = raw.filter((f) => f.form && VALID_FORMS.has(f.form) && f.end && Number.isFinite(f.val))
-      if (valid.length > 0) return valid
+    if (!Array.isArray(raw)) continue
+    for (const f of raw) {
+      if (f.form && VALID_FORMS.has(f.form) && f.end && Number.isFinite(f.val)) merged.push(f)
     }
   }
-  return []
+  return merged
 }
 
 function durationDays(f: SecFact): number {
@@ -92,8 +93,20 @@ function durationDays(f: SecFact): number {
   return Math.round((Date.parse(f.end) - Date.parse(f.start)) / 86_400_000)
 }
 
+function findPriorFact(withDur: SecFact[], current: SecFact): SecFact | undefined {
+  const curDur = durationDays(current)
+  const targetMs = Date.parse(current.end!) - 365 * 86_400_000
+  const maxGapMs = 45 * 86_400_000
+  return withDur
+    .filter((f) => {
+      if (!f.end || f.end === current.end) return false
+      if (Math.abs(durationDays(f) - curDur) > 25) return false
+      return Math.abs(Date.parse(f.end) - targetMs) <= maxGapMs
+    })
+    .sort((a, b) => Math.abs(Date.parse(a.end!) - targetMs) - Math.abs(Date.parse(b.end!) - targetMs))[0]
+}
+
 function latestDurationPair(facts: SecFact[]): { current?: SecFact; prior?: SecFact } {
-  // Prefer annual (10-K/20-F, ~360d) or latest YTD/quarterly period with matching duration ~1 year earlier
   const withDur = facts.filter((f) => durationDays(f) >= 60).sort((a, b) =>
     String(b.end).localeCompare(String(a.end)) || String(b.filed || '').localeCompare(String(a.filed || '')),
   )
@@ -102,13 +115,22 @@ function latestDurationPair(facts: SecFact[]): { current?: SecFact; prior?: SecF
   // Among facts ending at latestEnd, prefer the longest duration (full year or YTD)
   const atLatest = withDur.filter((f) => f.end === latestEnd).sort((a, b) => durationDays(b) - durationDays(a))
   const current = atLatest[0]!
-  const curDur = durationDays(current)
-  const curYear = Number(current.end!.slice(0, 4))
-  const targetPrefix = `${curYear - 1}-${current.end!.slice(5, 7)}`
-  const prior = withDur.find((f) =>
-    f.end && f.end.slice(0, 7) === targetPrefix && Math.abs(durationDays(f) - curDur) <= 25,
+  return { current, prior: findPriorFact(withDur, current) }
+}
+
+function durationPairAt(facts: SecFact[], targetEnd?: string, targetDays?: number): { current?: SecFact; prior?: SecFact } {
+  if (!targetEnd || !targetDays) return latestDurationPair(facts)
+  const withDur = facts.filter((f) => durationDays(f) >= 60).sort((a, b) =>
+    String(b.filed || '').localeCompare(String(a.filed || '')),
   )
-  return { current, prior }
+  const endMs = Date.parse(targetEnd)
+  const current = withDur.find((f) =>
+    f.end
+    && Math.abs(Date.parse(f.end) - endMs) <= 10 * 86_400_000
+    && Math.abs(durationDays(f) - targetDays) <= 25,
+  )
+  if (!current) return {}
+  return { current, prior: findPriorFact(withDur, current) }
 }
 
 function latestInstant(facts: SecFact[], nearEnd?: string): SecFact | undefined {
@@ -137,10 +159,12 @@ async function fetchUsFundamentalsSec(symbol: string): Promise<FundamentalMetric
   const revPair = latestDurationPair(pickGaapSeries(gaap, [
     'RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'RevenueFromContractWithCustomerIncludingAssessedTax',
   ]))
-  const niPair = latestDurationPair(pickGaapSeries(gaap, ['NetIncomeLoss', 'ProfitLoss']))
-  const gpPair = latestDurationPair(pickGaapSeries(gaap, ['GrossProfit']))
-  const ocfPair = latestDurationPair(pickGaapSeries(gaap, ['NetCashProvidedByUsedInOperatingActivities']))
-  const epsPair = latestDurationPair(pickGaapSeries(gaap, ['EarningsPerShareBasic', 'EarningsPerShareDiluted'], 'USD/shares'))
+  const anchorEnd = revPair.current?.end
+  const anchorDays = revPair.current ? durationDays(revPair.current) : undefined
+  const niPair = durationPairAt(pickGaapSeries(gaap, ['NetIncomeLoss', 'ProfitLoss']), anchorEnd, anchorDays)
+  const gpPair = durationPairAt(pickGaapSeries(gaap, ['GrossProfit']), anchorEnd, anchorDays)
+  const ocfPair = durationPairAt(pickGaapSeries(gaap, ['NetCashProvidedByUsedInOperatingActivities']), anchorEnd, anchorDays)
+  const epsPair = durationPairAt(pickGaapSeries(gaap, ['EarningsPerShareBasic', 'EarningsPerShareDiluted'], 'USD/shares'), anchorEnd, anchorDays)
 
   const periodEnd = revPair.current?.end || niPair.current?.end
   const announceDate = revPair.current?.filed || niPair.current?.filed
