@@ -103,8 +103,9 @@ def _records(payload: dict, expected: dict[str, set[date]], now: datetime) -> li
             continue
         if frame.empty:
             continue
-        frame = frame.drop_duplicates(subset="date", keep=False)
-        for bar in frame.itertuples(index=False):
+        frame = frame.drop_duplicates(subset="date", keep=False).sort_values("date").reset_index(drop=True)
+        prev_from_series = frame["close"].shift(1)
+        for idx, bar in enumerate(frame.itertuples(index=False)):
             day = date.fromisoformat(bar.date)
             if day not in days:
                 continue
@@ -113,10 +114,16 @@ def _records(payload: dict, expected: dict[str, set[date]], now: datetime) -> li
                 continue
             if values["low"] > min(values["open"], values["close"]) or values["high"] < max(values["open"], values["close"]):
                 continue
+            amount = _optional_number(bar.amount)
+            # TickFlow A 股日线 volume 为手（100 股），当成交额与收盘价证实为 100 倍关系时统一转为股。
+            if amount and amount > 0 and 30.0 <= (amount / values["volume"]) / values["close"] <= 300.0:
+                values["volume"] *= 100.0
             previous = _optional_number(bar.prev_close)
+            if not (previous and previous > 0):
+                previous = _optional_number(float(prev_from_series.iloc[idx]))
             rows.append({
                 "symbol": code.partition(".")[0], "adjust": "qfq", "date": day, **values,
-                "amount": _optional_number(bar.amount),
+                "amount": amount,
                 "pct_chg": (values["close"] / previous - 1) * 100 if previous and previous > 0 else None,
                 "amplitude": (values["high"] - values["low"]) / previous * 100 if previous and previous > 0 else None,
                 "updated_at": now,
@@ -144,7 +151,8 @@ async def _download(missing: dict[str, set[date]], target: date) -> list[dict]:
             number = offset // BATCH_SIZE + 1
             chunk = symbols[offset:offset + BATCH_SIZE]
             expected = {normalize_cn_symbol(symbol): missing[symbol] for symbol in chunk}
-            start = datetime.combine(min(min(days) for days in expected.values()), time.min, tzinfo=CN_TZ)
+            start_day = min(min(days) for days in expected.values()) - timedelta(days=7)
+            start = datetime.combine(start_day, time.min, tzinfo=CN_TZ)
             params = {
                 "symbols": ",".join(expected), "period": "1d", "adjust": "forward", "count": (end - start).days + 2,
                 "start_time": int(start.timestamp() * 1000), "end_time": int(end.timestamp() * 1000),
