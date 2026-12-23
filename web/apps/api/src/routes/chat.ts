@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { getOrFetchFundamentals } from '../services/fundamentals'
-import { fetchKplIndexIntraday, fetchKplMood } from '../services/kaipanla'
+import { fetchKplDepthInsight, fetchKplIndexIntraday, fetchKplMood, fetchKplSectors } from '../services/kaipanla'
 import {
   ANALYZE_STOCK_OUTPUT_SCHEMA,
   SCREEN_RESULT_OUTPUT_SCHEMA,
@@ -730,21 +730,47 @@ async function waitForRetry(attempt: number, signal: AbortSignal): Promise<void>
   })
 }
 
-async function fetchLiveCnOverview(): Promise<string | null> {
-  const [mood, sh, sz, cy] = await Promise.all([
+async function fetchLatestReviewDepth(): Promise<string | null> {
+  const sec = await fetchKplSectors().catch(() => null)
+  const reviewDate = sec?.date && /^\d{4}-\d{2}-\d{2}$/.test(sec.date) ? sec.date : undefined
+  if (!reviewDate) return null
+  const d = await fetchKplDepthInsight(reviewDate).catch(() => null)
+  if (!d) return null
+  const volYi = d.volumeWan > 0 ? (d.volumeWan / 10000).toFixed(0) : ''
+  const deltaYi = d.volumeWan > 0 && d.prevVolumeWan > 0 ? ((d.volumeWan - d.prevVolumeWan) / 10000).toFixed(0) : ''
+  const lines = [
+    `【上一复盘日收盘情绪（来源：开盘啦 · ${d.date || reviewDate}）】`,
+    `收盘广度：上涨 ${d.up} / 下跌 ${d.down} · 实际涨停 ${d.actualLimitUp} / 实际跌停 ${d.actualLimitDown}${d.sign ? ` · ${d.sign}` : ''}`,
+  ]
+  if (volYi) lines.push(`两市成交额：${volYi}亿${deltaYi ? `（较前日 ${Number(deltaYi) >= 0 ? '+' : ''}${deltaYi}亿）` : ''}`)
+  const expr = d.expression
+  if (expr) {
+    lines.push(
+      `涨停生态：炸板率 ${expr.brokenRate.toFixed(1)}% · 二板晋级率 ${expr.secondRate.toFixed(1)}% · 三板晋级率 ${expr.thirdRate.toFixed(1)}%`,
+      `溢价反馈：昨涨停 ${expr.prevLimitUpPerf >= 0 ? '+' : ''}${expr.prevLimitUpPerf.toFixed(2)}% · 昨连板 ${expr.prevContPerf >= 0 ? '+' : ''}${expr.prevContPerf.toFixed(2)}% · 昨破板 ${expr.prevBrokenPerf >= 0 ? '+' : ''}${expr.prevBrokenPerf.toFixed(2)}%`,
+      `梯队结构：首板 ${expr.firstBoard} / 2板 ${expr.secondBoard} / 3板 ${expr.thirdBoard} / 高度板 ${expr.highBoard}${expr.comment ? `（${expr.comment}）` : ''}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+async function fetchLiveCnOverview(): Promise<{ text: string | null; tradingOpen: boolean }> {
+  const [mood, sh, sz, cy, review] = await Promise.all([
     fetchKplMood().catch(() => null),
     fetchKplIndexIntraday('SH000001').catch(() => null),
     fetchKplIndexIntraday('SZ399001').catch(() => null),
     fetchKplIndexIntraday('SZ399006').catch(() => null),
+    fetchLatestReviewDepth().catch(() => null),
   ])
-  const lines: string[] = []
+  const blocks: string[] = []
+  const liveLines: string[] = []
   if (mood) {
     const volYi = mood.volumeWan > 0 ? (mood.volumeWan / 10000).toFixed(0) : ''
     const deltaYi = mood.volumeWan > 0 && mood.prevVolumeWan > 0 ? ((mood.volumeWan - mood.prevVolumeWan) / 10000).toFixed(0) : ''
     const deltaStr = deltaYi ? `（较昨日同期 ${Number(deltaYi) >= 0 ? '+' : ''}${deltaYi}亿）` : ''
-    lines.push(`【A股盘中实时快照（来源：开盘啦 · ${mood.tradingOpen ? '交易时段' : '非开盘时段'}）】`)
-    lines.push(`实时广度：上涨 ${mood.up} / 下跌 ${mood.down}（涨跌比 ${mood.ratio.toFixed(2)}）· 涨停 ${mood.limitUp} / 跌停 ${mood.limitDown}`)
-    if (volYi) lines.push(`两市成交额：${volYi}亿${deltaStr}`)
+    liveLines.push(`【A股实时/竞价快照（来源：开盘啦 · ${mood.tradingOpen ? '交易时段' : '盘前/非开盘时段'}）】`)
+    liveLines.push(`实时广度：上涨 ${mood.up} / 下跌 ${mood.down}（涨跌比 ${mood.ratio.toFixed(2)}）· 涨停 ${mood.limitUp} / 跌停 ${mood.limitDown}`)
+    if (volYi) liveLines.push(`两市成交额：${volYi}亿${deltaStr}`)
   }
   const idxLines: string[] = []
   for (const [label, s] of [['上证指数', sh], ['深证成指', sz], ['创业板指', cy]] as const) {
@@ -754,10 +780,12 @@ async function fetchLiveCnOverview(): Promise<string | null> {
     idxLines.push(`- ${label}：${tail.price.toFixed(2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%，昨收 ${s.preclose.toFixed(2)}，更新 ${s.date || '最新'} ${tail.time})`)
   }
   if (idxLines.length) {
-    if (!lines.length) lines.push('【A股盘中实时快照（来源：开盘啦）】')
-    lines.push('实时指数：', ...idxLines)
+    if (!liveLines.length) liveLines.push('【A股实时/竞价快照（来源：开盘啦）】')
+    liveLines.push('实时指数：', ...idxLines)
   }
-  return lines.length ? lines.join('\n') : null
+  if (liveLines.length) blocks.push(liveLines.join('\n'))
+  if (review) blocks.push(review)
+  return { text: blocks.length ? blocks.join('\n\n') : null, tradingOpen: Boolean(mood?.tradingOpen) }
 }
 
 function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
@@ -765,16 +793,23 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
     search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
     view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => execViewPortfolio(deps, userId) }),
     market_overview: tool({
-      description: '查看当前/最新大盘行情信号（A股自动附带盘中实时指数点位、涨跌家数与两市成交额，以及日线历史结构）；market 选 cn 看 A 股，选 us 看美股(SPY/QQQ/IWM)，默认 cn。',
+      description: '查看当前/最新大盘行情信号（A股自动附带实时/竞价快照、上一复盘日收盘情绪与涨停生态、隔夜美股参考以及日线历史结构）；market 选 cn 看 A 股，选 us 看美股(SPY/QQQ/IWM)，默认 cn。',
       inputSchema: z.object({ market: z.enum(['cn', 'us']).nullable().optional() }),
       execute: async ({ market }) => {
         const m = market ?? 'cn'
         if (m === 'us') return execMarketOverview(deps, 'us')
-        const [live, daily] = await Promise.all([
-          fetchLiveCnOverview().catch(() => null),
+        const [live, daily, usCue] = await Promise.all([
+          fetchLiveCnOverview().catch(() => ({ text: null, tradingOpen: false })),
           execMarketOverview(deps, 'cn'),
+          execMarketOverview(deps, 'us').catch(() => ''),
         ])
-        return live ? `${live}\n\n【日线历史结构（PostgreSQL，供威科夫波段参考）】\n${daily}` : daily
+        const sections: string[] = []
+        if (live.text) sections.push(live.text)
+        if (!live.tradingOpen && usCue && !usCue.includes('暂无')) {
+          sections.push(`【隔夜美股参考（SPY/QQQ/IWM）】\n${usCue}`)
+        }
+        sections.push(`【日线历史结构（PostgreSQL，供威科夫波段参考）】\n${daily}`)
+        return sections.join('\n\n')
       },
     }),
     market_history: tool({ description: '回看大盘指数过去N个交易日K线，分析量价关系和威科夫阶段。A股支持 sse/csi300/szse/chinext，美股支持 spy/qqq/iwm。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['sse', 'csi300', 'szse', 'chinext', 'spy', 'qqq', 'iwm']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'sse') }),
