@@ -793,8 +793,9 @@ function curSym(raw: unknown): string {
   return c === 'USD' ? '$' : c === 'HKD' ? 'HK$' : '¥'
 }
 
-async function execViewAllPortfolios(deps: ToolDeps, userId: string): Promise<string> {
+async function execViewAllPortfolios(deps: ToolDeps, userId: string, market?: 'cn' | 'us' | 'hk' | 'all' | null): Promise<string> {
   const baseId = `USER_LIVE:${userId}`
+  const targetCur = market === 'cn' ? 'CNY' : market === 'us' ? 'USD' : market === 'hk' ? 'HKD' : null
   const [pfResult, posResult] = await Promise.all([
     deps.supabase
       .from('portfolios')
@@ -805,9 +806,14 @@ async function execViewAllPortfolios(deps: ToolDeps, userId: string): Promise<st
       .select('portfolio_id, code, name, shares, cost_price, buy_dt, stop_loss')
       .or(`portfolio_id.eq.${baseId},portfolio_id.like.${baseId}:%`),
   ])
-  const portfolios = pfResult.data || []
+  const portfolios = (pfResult.data || []).filter((pf) => {
+    if (!targetCur) return true
+    return String(pf.currency || 'CNY').toUpperCase() === targetCur
+  })
   const positions = posResult.data || []
-  if (!portfolios.length && !positions.length) return execViewPortfolio(deps, userId)
+  if (!portfolios.length) {
+    return targetCur ? `当前没有 ${targetCur} 账户记录。` : (positions.length ? '' : execViewPortfolio(deps, userId))
+  }
   const byPid = new Map<string, typeof positions>()
   for (const p of positions) {
     const pid = String(p.portfolio_id || baseId)
@@ -834,13 +840,18 @@ async function execViewAllPortfolios(deps: ToolDeps, userId: string): Promise<st
       ...(lines.length ? lines : ['- 当前无持仓']),
     ].join('\n'))
   }
-  return ['注：不同货币账户分别列示，切勿直接将人民币与美元金额相加。', '', ...blocks].join('\n')
+  const note = targetCur ? `仅列示 ${targetCur} 账户持仓。` : '注：不同货币账户分别列示，切勿直接将人民币与美元金额相加。'
+  return [note, '', ...blocks].join('\n')
 }
 
 function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
   return {
     search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
-    view_portfolio: tool({ description: '查看用户全部证券账户的持仓列表、可用资金与各账户货币单位（CNY/USD/HKD，分账户独立列示）。', inputSchema: z.object({}), execute: () => execViewAllPortfolios(deps, userId) }),
+    view_portfolio: tool({
+      description: '查看用户证券账户持仓、可用资金与货币单位；market 传 cn 只看人民币 A 股账户，传 us 只看美元美股账户，传 hk 只看港币账户，不传看全部账户。',
+      inputSchema: z.object({ market: z.enum(['cn', 'us', 'hk', 'all']).nullable().optional() }),
+      execute: ({ market }) => execViewAllPortfolios(deps, userId, market),
+    }),
     market_overview: tool({
       description: '查看当前/最新大盘行情信号（A股自动附带实时/竞价快照、上一复盘日收盘情绪与涨停生态、隔夜美股参考以及日线历史结构）；market 选 cn 看 A 股，选 us 看美股(SPY/QQQ/IWM)，默认 cn。',
       inputSchema: z.object({ market: z.enum(['cn', 'us']).nullable().optional() }),

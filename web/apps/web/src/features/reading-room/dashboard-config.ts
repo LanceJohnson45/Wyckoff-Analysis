@@ -38,7 +38,7 @@ export const SCENARIOS: DeskScenario[] = [
     title: '盘前',
     eyebrow: '市场先验',
     description: '水温、持仓、候选池先排队。',
-    prompt: '做一次 A 股盘前读盘（仅分析 A 股，不看美股）：先调用 market_overview(market="cn") 看市场水温和风险状态，再结合我的 A 股持仓、最新 A 股收盘候选池（screen_stocks market="cn"）和 A 股威科夫形态复盘（query_recommendations market="cn"），给出今天只需要盯的 3 件事。',
+    prompt: '做一次 A 股盘前读盘（仅分析 A 股，不看美股）：先调用 market_overview(market="cn") 看市场水温和风险状态，再调用 view_portfolio(market="cn") 查看 A 股账户持仓，结合最新 A 股收盘候选池（screen_stocks market="cn"）和 A 股威科夫形态复盘（query_recommendations market="cn"），给出今天只需要盯的 3 件事。',
     Icon: Gauge,
     toneClass: 'border-sky-200 bg-sky-50/75 text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100',
   },
@@ -65,7 +65,7 @@ export const SCENARIOS: DeskScenario[] = [
     title: '复盘',
     eyebrow: '收盘复盘',
     description: '回看大盘广度、形态复盘与持仓。',
-    prompt: '做一次 A 股收盘复盘（仅分析 A 股，不要读取美股）：先调用 market_overview(market="cn") 读取市场水温（主要指数与全市场涨跌家数广度），再结合最新 A 股收盘漏斗候选（screen_stocks market="cn"）、近期 A 股威科夫形态复盘（query_recommendations market="cn"）以及我的 A 股持仓，总结今天市场强弱、哪些触发信号近期表现更稳、哪些需要回避，以及明天最需要盯的 3 件事。',
+    prompt: '做一次 A 股收盘复盘（仅分析 A 股，不要读取美股）：先调用 market_overview(market="cn") 读取市场水温（主要指数与全市场涨跌家数广度），再结合最新 A 股收盘漏斗候选（screen_stocks market="cn"）、近期 A 股威科夫形态复盘（query_recommendations market="cn"）以及 view_portfolio(market="cn") 的 A 股账户持仓，总结今天市场强弱、哪些触发信号近期表现更稳、哪些需要回避，以及明天最需要盯的 3 件事。',
     Icon: BookOpenCheck,
     toneClass: 'border-rose-200 bg-rose-50/75 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100',
   },
@@ -82,7 +82,7 @@ export const SHORTCUTS: DeskShortcut[] = [
   {
     title: '持仓风险',
     description: '把我的持仓按处理优先级排序。',
-    prompt: '查看我的持仓（仅聚焦 A 股持仓，不看美股），并按“需要处理、继续观察、暂不操作”分组，给出每只票的风险点和下一步。',
+    prompt: '调用 view_portfolio(market="cn") 查看我的 A 股账户持仓（不看美股），并按“需要处理、继续观察、暂不操作”分组，给出每只票的风险点和下一步。',
     Icon: WalletCards,
     metric: '持仓',
   },
@@ -115,7 +115,7 @@ export function getScenariosForMarket(market: DeskMarket): DeskScenario[] {
     {
       ...SCENARIOS[0]!,
       description: '美股大盘(SPY/QQQ/IWM)、持仓与美股候选池。',
-      prompt: '做一次美股盘前读盘：先看美股大盘（SPY.US / QQQ.US / IWM.US）近期量价水温，再结合我的美股持仓、最新美股收盘漏斗候选池（screen_stocks market=us）和威科夫形态复盘，给出今晚只需要盯的 3 件事。',
+      prompt: '做一次美股盘前读盘：先看美股大盘（SPY.US / QQQ.US / IWM.US）近期量价水温，再调用 view_portfolio(market="us") 查看美股美元账户持仓、最新美股收盘漏斗候选池（screen_stocks market=us）和威科夫形态复盘，给出今晚只需要盯的 3 件事。',
     },
     {
       ...SCENARIOS[1]!,
@@ -130,7 +130,7 @@ export function getScenariosForMarket(market: DeskMarket): DeskScenario[] {
     {
       ...SCENARIOS[3]!,
       description: '回看美股大盘、美股形态复盘与持仓。',
-      prompt: '做一次美股收盘复盘：先看美股三大指数（SPY.US / QQQ.US / IWM.US）表现，再结合最新美股收盘漏斗候选、近期美股威科夫形态复盘（各触发信号的 T+N 表现）以及我的美股持仓，总结美股强弱和下一交易日最需要盯的 3 件事。',
+      prompt: '做一次美股收盘复盘：先看美股三大指数（SPY.US / QQQ.US / IWM.US）表现，再结合最新美股收盘漏斗候选、近期美股威科夫形态复盘（各触发信号的 T+N 表现）以及 view_portfolio(market="us") 的美股美元账户持仓，总结美股强弱和下一交易日最需要盯的 3 件事。',
     },
   ]
 }
@@ -145,7 +145,7 @@ export function getShortcutsForMarket(market: DeskMarket): DeskShortcut[] {
     },
     {
       ...SHORTCUTS[1]!,
-      prompt: '查看我的持仓（重点聚焦美股持仓），按“需要处理、继续观察、暂不操作”分组，给出每只票的风险点和下一步。',
+      prompt: '调用 view_portfolio(market="us") 查看我的美股美元账户持仓（不看 A 股），按“需要处理、继续观察、暂不操作”分组，给出每只票的风险点和下一步。',
     },
     {
       ...SHORTCUTS[2]!,
