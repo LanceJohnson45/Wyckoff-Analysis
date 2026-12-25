@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { usePreferences } from '@/lib/preferences'
 import { getScenariosForMarket, getShortcutsForMarket, chatPromptSuggestions, type DeskMarket, type DeskScenario, type DeskShortcut } from './dashboard-config'
+import { SystemHealthBar } from '@/components/system-health-bar'
 import type { RunRecord } from './types'
 
 export function ReadingRoomDashboard({
@@ -24,6 +25,7 @@ export function ReadingRoomDashboard({
   const [market, setMarket] = useState<DeskMarket>('cn')
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-6 animate-fade-in-up">
+      <SystemHealthBar />
       <ReadingRoomHero recordCount={runRecords.length} market={market} onMarketChange={setMarket} />
       <ScenarioPanel market={market} onStart={onStart} />
       <ShortcutPanel market={market} onStart={onStart} />

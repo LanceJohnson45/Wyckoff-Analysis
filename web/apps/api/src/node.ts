@@ -7,6 +7,7 @@ import { marketRoutes, readPatternReview, readScreenReport } from './routes/mark
 import { dailyNewsRoutes } from './routes/daily-news'
 import { kplRoutes } from './routes/kpl'
 import { newsEventsRoutes } from './routes/news-events'
+import { systemHealthRoutes } from './routes/system-health'
 import { publicModelFetch } from './services/public-model-fetch'
 import { reportRoutes } from './routes/model-report'
 
@@ -16,6 +17,7 @@ app.route('/api/market', marketRoutes)
 app.route('/api/news-events', newsEventsRoutes)
 app.route('/api/daily-news', dailyNewsRoutes)
 app.route('/api/kpl', kplRoutes)
+app.route('/api/system-health', systemHealthRoutes)
 
 const dsn = env.CREDENTIALS_DIRECTORY
   ? readFileSync(`${env.CREDENTIALS_DIRECTORY}/wyckoff-market.dsn`, 'utf8').trim()
