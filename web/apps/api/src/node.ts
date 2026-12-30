@@ -26,6 +26,7 @@ if (!dsn) throw new Error('缺少只读行情连接配置')
 const market = createMarketReader(dsn)
 const bindings: Env = {
   MARKET: market,
+  WYCKOFF_MARKET_DSN: dsn,
   SCREEN_REPORT: readScreenReport,
   PATTERN_REVIEW: (m) => readPatternReview(m, market),
   MODEL_FETCH: publicModelFetch,

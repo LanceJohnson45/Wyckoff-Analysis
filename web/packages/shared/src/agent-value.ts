@@ -171,13 +171,22 @@ export function sourceLabel(snapshot: ValueSnapshot): string {
 export function buildValuePrompt(snapshot: ValueSnapshot): string {
   const metrics = snapshot.metrics
   if (!metrics) return '价值面摘要：暂无可用基本面指标，本次只基于量价结构分析。'
-  return [
+  const lines = [
     `价值面摘要（来源：${sourceLabel(snapshot)}${metrics.period_end ? `，报告期：${metrics.period_end}` : ''}）：`,
     valueDataQualityPrompt(snapshot),
     `ROE=${formatPromptPercent(metrics.roe)}，净利润同比=${formatPromptPercent(metrics.net_income_yoy)}，营收同比=${formatPromptPercent(metrics.revenue_yoy)}`,
     `毛利率=${formatPromptPercent(metrics.gross_margin)}，净利率=${formatPromptPercent(metrics.net_margin)}，资产负债率=${formatPromptPercent(metrics.debt_to_asset_ratio)}`,
     `经营现金流/营收=${formatPromptPercent(metrics.operating_cash_to_revenue)}，EPS=${formatPromptNumber(metrics.eps_basic)}，每股净资产=${formatPromptNumber(metrics.bps)}`,
-  ].join('\n')
+  ]
+  const extra: string[] = []
+  if (metrics.f_score !== undefined) {
+    extra.push(`Piotroski F-Score=${metrics.f_score}/9（${metrics.f_score_rating || ''}，获利${metrics.f_score_profit ?? '-'}/4·安全${metrics.f_score_safety ?? '-'}/3·效率${metrics.f_score_growth ?? '-'}/2）`)
+  }
+  if (metrics.min5_roe !== undefined) extra.push(`近5年最低ROE=${formatPromptPercent(metrics.min5_roe)}`)
+  if (metrics.ocf_ni_3y_ok !== undefined) extra.push(`连续3年现金流含金量=${metrics.ocf_ni_3y_ok ? '达标(OCF>0且OCF/净利>30%)' : `未达标(${metrics.ocf_ni_3y_years ?? 0}/3年)`}`)
+  if (extra.length) lines.push(extra.join('，'))
+  if (metrics.risk_flags?.length) lines.push(`基本面风控提示：${metrics.risk_flags.join('；')}`)
+  return lines.join('\n')
 }
 
 export function formatPromptPercent(value: number | undefined): string {

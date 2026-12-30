@@ -2,8 +2,8 @@ name: CN Daily Market Data
 
 on:
   schedule:
-    # 北京18:00；交易日检查使用已收盘行情目标日。
-    - cron: "0 10 * * 1-5"
+    # 北京 15:25（收盘 25 分钟后立刻采集）；交易日检查使用已收盘行情目标日。
+    - cron: "25 7 * * 1-5"
   workflow_dispatch:
 
 # 整轮串行，后来的定时运行排队，不能取消尚未完成的批次。
@@ -31,6 +31,7 @@ env:
   FUNNEL_PREWARM_DAYS: "320"
   FUNNEL_PREWARM_RECENT_GAP_MAX_AGE_DAYS: "45"
   FUNNEL_PREWARM_TIMEOUT_MINUTES: "5"
+  MARKET_DATA_READY_HOUR: "15"
   TZ: Asia/Shanghai
 
 jobs:

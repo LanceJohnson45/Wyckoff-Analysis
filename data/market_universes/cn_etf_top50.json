@@ -1,0 +1,302 @@
+[
+  {
+    "code": "513310",
+    "name": "中韩半导体ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 160.69
+  },
+  {
+    "code": "588170",
+    "name": "科创半导体ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 77.33
+  },
+  {
+    "code": "159915",
+    "name": "创业板ETF易方达",
+    "exchange": "SZ",
+    "turnover_yi": 73.47
+  },
+  {
+    "code": "588000",
+    "name": "科创50ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 65.88
+  },
+  {
+    "code": "159338",
+    "name": "中证A500ETF国泰",
+    "exchange": "SZ",
+    "turnover_yi": 62.03
+  },
+  {
+    "code": "563360",
+    "name": "A500ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 61.67
+  },
+  {
+    "code": "159352",
+    "name": "A500ETF南方",
+    "exchange": "SZ",
+    "turnover_yi": 56.85
+  },
+  {
+    "code": "510300",
+    "name": "沪深300ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 47.68
+  },
+  {
+    "code": "159361",
+    "name": "A500ETF易方达",
+    "exchange": "SZ",
+    "turnover_yi": 35.39
+  },
+  {
+    "code": "513120",
+    "name": "港股创新药ETF广发",
+    "exchange": "SH",
+    "turnover_yi": 34.06
+  },
+  {
+    "code": "512100",
+    "name": "中证1000ETF南方",
+    "exchange": "SH",
+    "turnover_yi": 28.92
+  },
+  {
+    "code": "518880",
+    "name": "黄金ETF华安",
+    "exchange": "SH",
+    "turnover_yi": 28.28
+  },
+  {
+    "code": "588060",
+    "name": "科创50ETF广发",
+    "exchange": "SH",
+    "turnover_yi": 25.3
+  },
+  {
+    "code": "159530",
+    "name": "机器人ETF易方达",
+    "exchange": "SZ",
+    "turnover_yi": 24.42
+  },
+  {
+    "code": "588080",
+    "name": "科创50ETF易方达",
+    "exchange": "SH",
+    "turnover_yi": 24.41
+  },
+  {
+    "code": "513180",
+    "name": "恒生科技ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 22.96
+  },
+  {
+    "code": "159845",
+    "name": "中证1000ETF华夏",
+    "exchange": "SZ",
+    "turnover_yi": 22.6
+  },
+  {
+    "code": "510050",
+    "name": "上证50ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 22.22
+  },
+  {
+    "code": "510500",
+    "name": "中证500ETF南方",
+    "exchange": "SH",
+    "turnover_yi": 21.73
+  },
+  {
+    "code": "560010",
+    "name": "中证1000ETF广发",
+    "exchange": "SH",
+    "turnover_yi": 21.49
+  },
+  {
+    "code": "588200",
+    "name": "科创芯片ETF嘉实",
+    "exchange": "SH",
+    "turnover_yi": 17.91
+  },
+  {
+    "code": "513330",
+    "name": "恒生互联网ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 17.78
+  },
+  {
+    "code": "159516",
+    "name": "半导体设备ETF国泰",
+    "exchange": "SZ",
+    "turnover_yi": 17.76
+  },
+  {
+    "code": "513090",
+    "name": "香港证券ETF易方达",
+    "exchange": "SH",
+    "turnover_yi": 17.38
+  },
+  {
+    "code": "588710",
+    "name": "科创半导体设备ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 17.02
+  },
+  {
+    "code": "159952",
+    "name": "创业板ETF广发",
+    "exchange": "SZ",
+    "turnover_yi": 16.86
+  },
+  {
+    "code": "159949",
+    "name": "创业板50ETF华安",
+    "exchange": "SZ",
+    "turnover_yi": 16.09
+  },
+  {
+    "code": "513050",
+    "name": "中概互联网ETF易方达",
+    "exchange": "SH",
+    "turnover_yi": 15.75
+  },
+  {
+    "code": "515880",
+    "name": "通信ETF国泰",
+    "exchange": "SH",
+    "turnover_yi": 14.94
+  },
+  {
+    "code": "513130",
+    "name": "恒生科技ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 14.21
+  },
+  {
+    "code": "159629",
+    "name": "中证1000ETF富国",
+    "exchange": "SZ",
+    "turnover_yi": 14.21
+  },
+  {
+    "code": "512800",
+    "name": "银行ETF华宝",
+    "exchange": "SH",
+    "turnover_yi": 14.09
+  },
+  {
+    "code": "159919",
+    "name": "沪深300ETF嘉实",
+    "exchange": "SZ",
+    "turnover_yi": 14.07
+  },
+  {
+    "code": "512050",
+    "name": "A500ETF华夏",
+    "exchange": "SH",
+    "turnover_yi": 13.94
+  },
+  {
+    "code": "512880",
+    "name": "证券ETF国泰",
+    "exchange": "SH",
+    "turnover_yi": 13.92
+  },
+  {
+    "code": "510310",
+    "name": "沪深300ETF易方达",
+    "exchange": "SH",
+    "turnover_yi": 13.58
+  },
+  {
+    "code": "159792",
+    "name": "港股通互联网ETF富国",
+    "exchange": "SZ",
+    "turnover_yi": 9.92
+  },
+  {
+    "code": "159558",
+    "name": "半导体设备ETF易方达",
+    "exchange": "SZ",
+    "turnover_yi": 8.91
+  },
+  {
+    "code": "159922",
+    "name": "中证500ETF嘉实",
+    "exchange": "SZ",
+    "turnover_yi": 8.9
+  },
+  {
+    "code": "512890",
+    "name": "红利低波ETF华泰柏瑞",
+    "exchange": "SH",
+    "turnover_yi": 8.52
+  },
+  {
+    "code": "159363",
+    "name": "创业板人工智能ETF华宝",
+    "exchange": "SZ",
+    "turnover_yi": 8.11
+  },
+  {
+    "code": "159633",
+    "name": "中证1000ETF易方达",
+    "exchange": "SZ",
+    "turnover_yi": 7.93
+  },
+  {
+    "code": "159570",
+    "name": "港股通创新药ETF汇添富",
+    "exchange": "SZ",
+    "turnover_yi": 7.89
+  },
+  {
+    "code": "510760",
+    "name": "上证指数ETF国泰",
+    "exchange": "SH",
+    "turnover_yi": 7.4
+  },
+  {
+    "code": "513650",
+    "name": "标普500ETF南方",
+    "exchange": "SH",
+    "turnover_yi": 7.3
+  },
+  {
+    "code": "513010",
+    "name": "恒生科技ETF易方达",
+    "exchange": "SH",
+    "turnover_yi": 7.19
+  },
+  {
+    "code": "159131",
+    "name": "港股通信息技术ETF华宝",
+    "exchange": "SZ",
+    "turnover_yi": 7.16
+  },
+  {
+    "code": "518800",
+    "name": "黄金ETF国泰",
+    "exchange": "SH",
+    "turnover_yi": 7.14
+  },
+  {
+    "code": "512480",
+    "name": "半导体ETF国联安",
+    "exchange": "SH",
+    "turnover_yi": 7.14
+  },
+  {
+    "code": "159509",
+    "name": "纳指科技ETF景顺",
+    "exchange": "SZ",
+    "turnover_yi": 7.01
+  }
+]

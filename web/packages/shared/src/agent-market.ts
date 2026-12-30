@@ -14,6 +14,15 @@ export interface FundamentalMetric {
   debt_to_asset_ratio?: number
   operating_cash_to_revenue?: number
   inventory_turnover?: number
+  f_score?: number
+  f_score_profit?: number
+  f_score_safety?: number
+  f_score_growth?: number
+  f_score_rating?: string
+  min5_roe?: number
+  ocf_ni_3y_ok?: boolean
+  ocf_ni_3y_years?: number
+  risk_flags?: string[]
 }
 
 export type ValueSnapshotReason = 'unsupported-market' | 'missing-source' | 'not-found'

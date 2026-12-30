@@ -47,13 +47,20 @@ export async function readScreenReport(market: 'us' | 'cn'): Promise<ScreenRepor
   }
 }
 
-async function review(report: z.infer<typeof screenReport>, dates: string[], market: DailyMarketReader) {  const asOf = report.fetch_stats.as_of
+async function review(report: z.infer<typeof screenReport>, dates: string[], market: DailyMarketReader) {
+  const asOf = report.fetch_stats.as_of
   const benchmark = report.metrics.benchmark_symbol
   const candidates = report.top_candidates
   const symbols = candidates.map(row => row.symbol)
   const [calendar, prices] = await Promise.all([market([benchmark], 90, true), market(symbols, 90)])
-  // Match exact benchmark sessions. A suspended stock's next available bar is not its T+5 price.
-  const bars = calendar[benchmark] ?? []
+  // Match exact benchmark sessions, capped to the latest available stock bar date so a benchmark
+  // updated ahead of individual stocks never blanks out T+N returns for recent pools.
+  const maxStockDate = Object.values(prices).reduce<string | null>((best, list) => {
+    const d = list[list.length - 1]?.date ?? null
+    return d && (!best || d > best) ? d : best
+  }, null)
+  const rawBars = calendar[benchmark] ?? []
+  const bars = maxStockDate ? rawBars.filter(bar => bar.date <= maxStockDate) : rawBars
   const start = bars.findIndex(bar => bar.date === asOf)
   const sessions = start < 0 ? null : Math.min(5, bars.length - start - 1)
   const through = sessions === null ? null : bars[start + sessions]!.date

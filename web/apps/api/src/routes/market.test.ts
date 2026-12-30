@@ -119,6 +119,34 @@ describe('A 股收盘筛选', () => {
     expect(review).toMatchObject({ asOf: '2026-12-16', through: '2026-12-18', sessions: 2, benchmark: '000300.SH' })
     expect(review?.rows[0]).toMatchObject({ symbol: '600519', initial: 10, last: 12 })
   })
+
+  it('caps through to latest stock bar when benchmark is ahead by one session', async () => {
+    const bars = vi.fn(async (symbols: string[], _count: number, index?: boolean) => {
+      if (index) {
+        return {
+          '000300.SH': [
+            { date: '2026-12-23', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+            { date: '2026-12-29', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+            { date: '2026-12-30', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+          ],
+        }
+      }
+      return Object.fromEntries(symbols.map(symbol => [symbol, [
+        { date: '2026-12-23', open: 10, high: 10, low: 10, close: 10, volume: 1 },
+        { date: '2026-12-29', open: 12, high: 12, low: 12, close: 12, volume: 1 },
+      ]]))
+    }) as unknown as DailyMarketReader
+    readReport.mockResolvedValueOnce(cnReport({
+      fetch_stats: { as_of: '2026-12-23', source: 'postgresql', missing_quotes: 0 },
+      metrics: { layer1: 1, layer2: 1, layer3: 1, total_hits: 1, benchmark_symbol: '000300.SH', sector_coverage: 0 },
+      top_candidates: [{ symbol: '603171', name: '税友股份', triggers: ['SOS'], raw_triggers: ['sos'] }],
+    }))
+
+    const review = await readPatternReview('cn', bars)
+
+    expect(review).toMatchObject({ asOf: '2026-12-23', through: '2026-12-29', sessions: 1, benchmark: '000300.SH' })
+    expect(review?.rows[0]).toMatchObject({ symbol: '603171', initial: 10, last: 12 })
+  })
 })
 
 function daily(token: string, query: string, rows = false) {

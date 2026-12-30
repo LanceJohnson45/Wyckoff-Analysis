@@ -6,7 +6,7 @@ describe('resolveScheduledWorkflows (deploy branch)', () => {
     expect(resolveScheduledWorkflows(Date.parse('2026-12-07T00:20:00Z'))).toEqual([
       { workflow: 'premarket_risk.yml', inputs: { backstop: 'true' } },
     ])
-    expect(resolveScheduledWorkflows(Date.parse('2026-12-07T10:00:00Z'))).toEqual([
+    expect(resolveScheduledWorkflows(Date.parse('2026-12-07T07:25:00Z'))).toEqual([
       { workflow: 'wyckoff_funnel.yml' },
     ])
     expect(resolveScheduledWorkflows(Date.parse('2026-12-07T21:35:00Z'))).toEqual([
@@ -26,7 +26,7 @@ describe('handleScheduledWorkflows', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const outcomes = await handleScheduledWorkflows(
-      { cron: '0 10 * * MON-FRI', scheduledTime: Date.parse('2026-12-07T10:00:00Z') },
+      { cron: '25 7 * * MON-FRI', scheduledTime: Date.parse('2026-12-07T07:25:00Z') },
       { GH_ACTIONS_DISPATCH_TOKEN: 'ghp_test_token' },
       fetchMock as unknown as typeof fetch,
     )
@@ -44,7 +44,7 @@ describe('handleScheduledWorkflows', () => {
     const fetchMock = vi.fn()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const outcomes = await handleScheduledWorkflows(
-      { cron: '0 10 * * MON-FRI', scheduledTime: Date.parse('2026-12-07T10:00:00Z'), noRetry },
+      { cron: '25 7 * * MON-FRI', scheduledTime: Date.parse('2026-12-07T07:25:00Z'), noRetry },
       {},
       fetchMock as unknown as typeof fetch,
     )

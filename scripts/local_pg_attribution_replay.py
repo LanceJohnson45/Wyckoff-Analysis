@@ -453,8 +453,8 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
             )
 
             market_label = "美股" if market == "us" else "A股"
-            regime_ok_map = _compute_regime_ok(all_dates, bench)
-            latest_regime = "RISK_ON" if regime_ok_map.get(latest_day, False) else "RISK_OFF"
+            regime_info_map = _compute_regime_info(all_dates, bench)
+            latest_regime = "RISK_ON" if regime_info_map.get(latest_day, (False, ""))[0] else "RISK_OFF"
             checklist = [
                 {
                     "key": "min_days",
@@ -564,14 +564,64 @@ def _compute_outcomes_and_reports(market_dsn: str, personal_dsn: str, market: st
     }
 
 
-def _compute_regime_ok(all_dates: list[date], bench: dict[date, tuple[float, float, float, float]]) -> dict[date, bool]:
-    """V1 大盘水温硬闸门：基准收盘 >= MA20 且 MA20 不向下（>= 3日前 MA20）。"""
+def _compute_regime_info(
+    all_dates: list[date], bench: dict[date, tuple[float, float, float, float]]
+) -> dict[date, tuple[bool, str]]:
+    """V1 大盘水温硬闸门：基准收盘 >= MA20 且 MA20 不向下（>= 3日前 MA20），返回 (是否达标, 原因说明)。"""
     closes = [(d, bench[d][3]) for d in all_dates if d in bench and bench[d][3] > 0]
     ma20 = {d: sum(c for _, c in closes[i - 19 : i + 1]) / 20.0 for i, (d, _) in enumerate(closes) if i >= 19}
-    return {
-        d: (i >= 22 and d in ma20 and c >= ma20[d] and ma20[d] >= ma20.get(closes[i - 3][0], ma20[d]))
-        for i, (d, c) in enumerate(closes)
-    }
+    out: dict[date, tuple[bool, str]] = {}
+    for i, (d, c) in enumerate(closes):
+        if i < 22 or d not in ma20:
+            out[d] = (False, "基准均线样本不足 22 日，暂不开仓")
+            continue
+        m_now = ma20[d]
+        m_prev = ma20.get(closes[i - 3][0], m_now)
+        if c < m_now:
+            out[d] = (False, f"大盘行情未达标（基准收盘 {c:.2f} < MA20 {m_now:.2f}），触发 V1 水温闸门禁开新仓")
+        elif m_now < m_prev:
+            out[d] = (False, f"大盘行情未达标（MA20 向下 {m_now:.2f} < 3日前 {m_prev:.2f}），触发 V1 水温闸门禁开新仓")
+        else:
+            out[d] = (True, "")
+    return out
+
+
+def _insert_no_trade_event(cur, account_id: str, day: date, event_seq: int, tag: str, reason: str) -> None:
+    cur.execute(
+        """
+        INSERT INTO personal.shadow_events
+          (account_id, event_key, as_of, code, name, event_type, price, qty, reason, fees)
+        VALUES (%s, %s, %s, '', %s, 'no_trade', NULL, 0, %s, '{}'::jsonb)
+        """,
+        (account_id, f"{day.isoformat()}:no_trade:{event_seq}", day, tag, reason),
+    )
+
+
+def _explain_no_buy(
+    *,
+    day_pos_count: int,
+    prev_day: date | None,
+    had_pending: bool,
+    prev_candidates: int,
+    prev_regime: tuple[bool, str],
+    today_candidates: int,
+    today_regime: tuple[bool, str],
+    max_gap_up: float | None,
+) -> tuple[str, str]:
+    if day_pos_count >= MAX_POSITIONS:
+        return ("已满仓", f"当前已满仓（{day_pos_count}/{MAX_POSITIONS}），暂不开新仓")
+    if had_pending:
+        gap_note = f"开盘跳空超限（>+{max_gap_up * 100:.0f}%）、" if max_gap_up is not None else ""
+        return ("买入条件未满足", f"昨日候选进入买入队列，但因{gap_note}资金不足、已持仓或当日无有效开盘价未成交")
+    if prev_day is not None and not prev_regime[0]:
+        pool_note = f"昨日漏斗候选 {prev_candidates} 只" if prev_candidates > 0 else "昨日漏斗候选池无命中"
+        return ("大盘水温拦截", f"{prev_regime[1]}（{pool_note}）")
+    if prev_day is not None and prev_candidates == 0:
+        return ("候选池无数据", "昨日大盘达标，但漏斗候选池无命中标的，今日不开仓")
+    if not today_regime[0]:
+        pool_note = f"今日漏斗候选 {today_candidates} 只" if today_candidates > 0 else "今日漏斗候选池无命中"
+        return ("大盘水温拦截", f"{today_regime[1]}（{pool_note}）")
+    return ("候选池无数据", "当日无满足开仓条件的候选标的")
 
 
 def _rebuild_shadow_ledger(
@@ -588,7 +638,7 @@ def _rebuild_shadow_ledger(
     lot_size = int(cfg["lot_size"])
     t_plus_1 = bool(cfg["t_plus_1"])
     max_gap_up = cfg["max_gap_up"]
-    regime_ok = _compute_regime_ok(all_dates, bench)
+    regime_info = _compute_regime_info(all_dates, bench)
 
     cur.execute("DELETE FROM personal.shadow_positions WHERE account_id = %s", (account_id,))
     cur.execute("DELETE FROM personal.shadow_events WHERE account_id = %s", (account_id,))
@@ -602,6 +652,8 @@ def _rebuild_shadow_ledger(
 
     sim_dates = [d for d in all_dates if d >= start_day]
     for idx, day in enumerate(sim_dates):
+        bought_today = False
+        had_pending = bool(pending_buys)
         # 1. 开盘先执行前一日收盘信号产生的买入计划（美股过滤夜盘/盘前 >+4% 跳空追高）
         for cand in pending_buys:
             code = cand["symbol"]
@@ -632,6 +684,7 @@ def _rebuild_shadow_ledger(
                 "stop_price": round(buy_px * (1 + STOP_LOSS_PCT), 2),
             }
             event_seq += 1
+            bought_today = True
             cur.execute(
                 """
                 INSERT INTO personal.shadow_events
@@ -743,8 +796,23 @@ def _rebuild_shadow_ledger(
             ),
         )
 
+        if not bought_today:
+            prev_day = sim_dates[idx - 1] if idx > 0 else None
+            tag, no_buy_reason = _explain_no_buy(
+                day_pos_count=len(positions),
+                prev_day=prev_day,
+                had_pending=had_pending,
+                prev_candidates=len(by_day.get(prev_day, [])) if prev_day else 0,
+                prev_regime=regime_info.get(prev_day, (False, "前一日基准数据缺失")) if prev_day else (True, ""),
+                today_candidates=len(by_day.get(day, [])),
+                today_regime=regime_info.get(day, (False, "当日基准数据缺失")),
+                max_gap_up=max_gap_up,
+            )
+            event_seq += 1
+            _insert_no_trade_event(cur, account_id, day, event_seq, tag, no_buy_reason)
+
         # 4. 收盘后仅在大盘水温达标（V1 Regime Gate）时，才把当日漏斗前 2 只排入次日买入队列
-        if day in by_day and regime_ok.get(day, False):
+        if day in by_day and regime_info.get(day, (False, ""))[0]:
             pending_buys = by_day[day][:2]
 
     # 写入最终账户与持仓快照

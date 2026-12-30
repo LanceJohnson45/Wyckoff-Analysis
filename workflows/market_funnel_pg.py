@@ -60,10 +60,10 @@ def _us_revision(conn: psycopg.Connection, end: date) -> str:
 
 
 def _cn_revision(conn: psycopg.Connection, end: date) -> str:
-    # A 股只认 6 位代码，INDEX:CN: 基准和中概等其它前缀不参与修订判断。
+    # A 股只认个股 6 位代码（排除 15/51/56/58 开头 ETF 与 INDEX:CN: 基准）。
     latest, changed = conn.execute(
         "SELECT max(date), max(updated_at) FROM public.stock_hist_cache "
-        "WHERE symbol ~ '^[0-9]{6}$' AND adjust = 'qfq' AND date <= %s",
+        "WHERE symbol ~ '^(00|30|60|68)[0-9]{4}$' AND adjust = 'qfq' AND date <= %s",
         (end,),
     ).fetchone()
     if latest is None or changed is None:
@@ -76,11 +76,11 @@ def _revision(conn: psycopg.Connection, market: str, end: date) -> str:
 
 
 def cn_universe() -> list[str]:
-    """A 股标的池：直接从行情库取，避开需要人工维护的静态文件。"""
+    """A 股标的池：直接从行情库取个股代码（排除 ETF）。"""
     with market_pg.snapshot() as conn:
         rows = conn.execute(
             "SELECT DISTINCT symbol FROM public.stock_hist_cache "
-            "WHERE symbol ~ '^[0-9]{6}$' AND adjust = 'qfq' ORDER BY symbol"
+            "WHERE symbol ~ '^(00|30|60|68)[0-9]{4}$' AND adjust = 'qfq' ORDER BY symbol"
         ).fetchall()
     symbols = [str(row[0]) for row in rows if row and row[0]]
     if not symbols:

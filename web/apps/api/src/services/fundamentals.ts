@@ -206,19 +206,84 @@ async function fetchUsFundamentalsSec(symbol: string): Promise<FundamentalMetric
   return hasAny ? metrics : null
 }
 
+function computeCnQualityScores(symbol: string, rows: Record<string, unknown>[]): Partial<FundamentalMetric> {
+  const cur = rows[0]
+  if (!cur) return {}
+  const curDate = isoDate(cur.REPORT_DATE)
+  const prevTarget = curDate ? `${Number(curDate.slice(0, 4)) - 1}${curDate.slice(4)}` : undefined
+  const prev = prevTarget ? rows.find((r) => isoDate(r.REPORT_DATE) === prevTarget) : rows[1]
+
+  const roa = finite(cur.ZZCJLL)
+  const prevRoa = finite(prev?.ZZCJLL)
+  const ocfps = finite(cur.MGJYXJJE)
+  const eps = finite(cur.EPSJB)
+  const debt = finite(cur.ZCFZL)
+  const prevDebt = finite(prev?.ZCFZL)
+  const cr = finite(cur.LD)
+  const prevCr = finite(prev?.LD)
+  const gm = finite(cur.XSMLL)
+  const prevGm = finite(prev?.XSMLL)
+  const at = finite(cur.TOAZZL)
+  const prevAt = finite(prev?.TOAZZL)
+  const shares = finite(cur.TOTAL_SHARE)
+  const prevShares = finite(prev?.TOTAL_SHARE)
+
+  const profit = (roa !== undefined && roa > 0 ? 1 : 0)
+    + (ocfps !== undefined && ocfps > 0 ? 1 : 0)
+    + (roa !== undefined && prevRoa !== undefined && roa > prevRoa ? 1 : 0)
+    + (ocfps !== undefined && eps !== undefined && ocfps > eps ? 1 : 0)
+  const safety = (debt !== undefined && prevDebt !== undefined && debt < prevDebt ? 1 : 0)
+    + (cr !== undefined && prevCr !== undefined && cr > prevCr ? 1 : 0)
+    + (shares !== undefined && prevShares !== undefined ? (shares <= prevShares * 1.02 ? 1 : 0) : 1)
+  const growth = (gm !== undefined && prevGm !== undefined && gm > prevGm ? 1 : 0)
+    + (at !== undefined && prevAt !== undefined && at > prevAt ? 1 : 0)
+  const fScore = profit + safety + growth
+  const rating = fScore >= 8 ? '极高质量' : fScore >= 5 ? '高质量' : fScore >= 3 ? '中等质量' : '低质量'
+
+  const annuals = rows.filter((r) => isoDate(r.REPORT_DATE)?.endsWith('-12-31'))
+  const roes5 = annuals.slice(0, 5).map((r) => finite(r.ROEJQ)).filter((v): v is number => v !== undefined)
+  const min5Roe = roes5.length >= 2 ? round2(Math.min(...roes5)) : undefined
+  const ocf3 = annuals.slice(0, 3)
+  const ocfOkYears = ocf3.filter((r) => {
+    const o = finite(r.MGJYXJJE)
+    const e = finite(r.EPSJB)
+    return o !== undefined && e !== undefined && o > 0 && e > 0 && o / e > 0.30
+  }).length
+  const ocf3Ok = ocf3.length >= 3 ? ocfOkYears === 3 : undefined
+
+  const riskFlags: string[] = []
+  if (symbol.endsWith('.BJ')) riskFlags.push('北交所标的流动性弱于主板，需关注日均成交额与冲击成本')
+  if (min5Roe !== undefined && min5Roe < 5) riskFlags.push(`近5年最低ROE仅 ${min5Roe}%，盈利波动大，防强周期高点估值陷阱`)
+  if (ocf3Ok === false) riskFlags.push(`近3年现金流含金量仅 ${ocfOkYears}/3 年达标（OCF>0 且 OCF/净利>30%）`)
+
+  return {
+    f_score: fScore,
+    f_score_profit: profit,
+    f_score_safety: safety,
+    f_score_growth: growth,
+    f_score_rating: rating,
+    min5_roe: min5Roe,
+    ocf_ni_3y_ok: ocf3Ok,
+    ocf_ni_3y_years: ocf3.length >= 3 ? ocfOkYears : undefined,
+    risk_flags: riskFlags.length ? riskFlags : undefined,
+  }
+}
+
 async function fetchCnFundamentalsEastMoney(symbol: string): Promise<FundamentalMetric | null> {
   const filter = encodeURIComponent(`(SECUCODE="${symbol}")`)
-  const url = `https://datacenter.eastmoney.com/securities/api/data/get?type=RPT_F10_FINANCE_MAINFINADATA&sty=ALL&filter=${filter}&p=1&ps=1&sr=-1&st=REPORT_DATE`
+  const url = `https://datacenter.eastmoney.com/securities/api/data/get?type=RPT_F10_FINANCE_MAINFINADATA&sty=ALL&filter=${filter}&p=1&ps=20&sr=-1&st=REPORT_DATE`
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } })
   if (!res.ok) return null
   const json = await res.json() as { result?: { data?: Record<string, unknown>[] } }
-  const row = json.result?.data?.[0]
+  const rows = json.result?.data ?? []
+  const row = rows[0]
   if (!row) return null
 
   const ocfps = finite(row.MGJYXJJE)
   const revenue = finite(row.TOTALOPERATEREVE)
   const netOcf = finite(row.NETCASH_OPERATE) ?? (ocfps !== undefined && finite(row.TOTAL_SHARE) ? ocfps * Number(row.TOTAL_SHARE) : undefined)
   const ocfToRev = finite(row.JYXJLR_YYSR) ?? (netOcf !== undefined && revenue && revenue > 0 ? (netOcf / revenue) * 100 : undefined)
+  const quality = computeCnQualityScores(symbol, rows)
 
   const metrics: FundamentalMetric = {
     symbol,
@@ -236,6 +301,7 @@ async function fetchCnFundamentalsEastMoney(symbol: string): Promise<Fundamental
     debt_to_asset_ratio: round2(finite(row.ZCFZL)),
     operating_cash_to_revenue: round2(ocfToRev),
     inventory_turnover: round2(finite(row.CHZZL)),
+    ...quality,
   }
   const hasAny = [metrics.roe, metrics.revenue_yoy, metrics.net_income_yoy, metrics.gross_margin, metrics.net_margin, metrics.debt_to_asset_ratio].some((v) => v !== undefined)
   return hasAny ? metrics : null
@@ -259,11 +325,13 @@ export async function getOrFetchFundamentals(
 
   if (cached?.metrics && cached.fetched_at) {
     const age = Date.now() - Date.parse(String(cached.fetched_at))
-    if (Number.isFinite(age) && age >= 0 && age < CACHE_TTL_MS) {
+    const cm = cached.metrics as FundamentalMetric
+    const needsCnFScoreUpgrade = market === 'cn' && cm.f_score === undefined
+    if (!needsCnFScoreUpgrade && Number.isFinite(age) && age >= 0 && age < CACHE_TTL_MS) {
       return {
         symbol,
         source: cached.source as ValueSnapshot['source'],
-        metrics: cached.metrics as FundamentalMetric,
+        metrics: cm,
         fetched_at: String(cached.fetched_at),
       }
     }

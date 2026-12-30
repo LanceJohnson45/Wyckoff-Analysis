@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { getOrFetchFundamentals } from '../services/fundamentals'
+import { fetchCnWaterLevel } from '../services/cn-market-intel'
 import { fetchKplDepthInsight, fetchKplIndexIntraday, fetchKplMood, fetchKplSectors } from '../services/kaipanla'
 import {
   ANALYZE_STOCK_OUTPUT_SCHEMA,
@@ -129,6 +130,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
         sequence: 0,
         sandboxTools,
         cloudPortfolioEnabled,
+        marketDsn: c.env.WYCKOFF_MARKET_DSN,
         watchlist: sanitizeWatchlist(body?.watchlist),
         marketWatchCache: body?.marketWatch,
       }),
@@ -335,13 +337,13 @@ function parseCustomProviders(raw: unknown): Record<string, Record<string, strin
 }
 
 function buildTools(
-  args: Pick<ChatResilienceArgs, 'deps' | 'userId' | 'sandboxTools' | 'cloudPortfolioEnabled'>,
+  args: Pick<ChatResilienceArgs, 'deps' | 'userId' | 'sandboxTools' | 'cloudPortfolioEnabled' | 'marketDsn'>,
   config: LLMToolConfig,
   model: unknown,
   providerTools: ToolSet = {},
 ): ToolSet {
   return {
-    ...buildReadTools(args.deps, args.userId, model),
+    ...buildReadTools(args.deps, args.userId, model, args.marketDsn),
     ...buildCloudPortfolioTools(args.deps, args.userId, { enabled: args.cloudPortfolioEnabled }),
     ...buildAnalysisTools(args.deps, args.userId, config, model),
     ...args.sandboxTools,
@@ -363,6 +365,7 @@ interface ChatResilienceArgs {
   sequence: number
   sandboxTools: ToolSet
   cloudPortfolioEnabled: boolean
+  marketDsn?: string
   watchlist: WatchlistRequestItem[]
   marketWatchCache: unknown
 }
@@ -754,13 +757,14 @@ async function fetchLatestReviewDepth(): Promise<string | null> {
   return lines.join('\n')
 }
 
-async function fetchLiveCnOverview(): Promise<{ text: string | null; tradingOpen: boolean }> {
-  const [mood, sh, sz, cy, review] = await Promise.all([
+async function fetchLiveCnOverview(marketDsn?: string): Promise<{ text: string | null; tradingOpen: boolean }> {
+  const [mood, sh, sz, cy, review, water] = await Promise.all([
     fetchKplMood().catch(() => null),
     fetchKplIndexIntraday('SH000001').catch(() => null),
     fetchKplIndexIntraday('SZ399001').catch(() => null),
     fetchKplIndexIntraday('SZ399006').catch(() => null),
     fetchLatestReviewDepth().catch(() => null),
+    marketDsn ? fetchCnWaterLevel(marketDsn).catch(() => null) : Promise.resolve(null),
   ])
   const blocks: string[] = []
   const liveLines: string[] = []
@@ -784,6 +788,13 @@ async function fetchLiveCnOverview(): Promise<{ text: string | null; tradingOpen
     liveLines.push('实时指数：', ...idxLines)
   }
   if (liveLines.length) blocks.push(liveLines.join('\n'))
+  if (water) {
+    blocks.push([
+      `【A股全市场真实水位（本地日线 · ${water.date} · ${water.sampleSize}只个股）】`,
+      `全市场平均股价 ${water.avgPrice.toFixed(2)} 元（近250日通道位置 ${water.channelPosPct}% · 历史分位 ${water.percentile250}%，区间 ${water.min250} ~ ${water.max250}）`,
+      `中期均线广度：站上 MA20 个股占比 ${water.aboveMa20Pct}% · 站上 MA60 个股占比 ${water.aboveMa60Pct}%`,
+    ].join('\n'))
+  }
   if (review) blocks.push(review)
   return { text: blocks.length ? blocks.join('\n\n') : null, tradingOpen: Boolean(mood?.tradingOpen) }
 }
@@ -844,7 +855,7 @@ async function execViewAllPortfolios(deps: ToolDeps, userId: string, market?: 'c
   return [note, '', ...blocks].join('\n')
 }
 
-function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
+function buildReadTools(deps: ToolDeps, userId: string, model: unknown, marketDsn?: string) {
   return {
     search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
     view_portfolio: tool({
@@ -859,7 +870,7 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
         const m = market ?? 'cn'
         if (m === 'us') return execMarketOverview(deps, 'us')
         const [live, daily, usCue] = await Promise.all([
-          fetchLiveCnOverview().catch(() => ({ text: null, tradingOpen: false })),
+          fetchLiveCnOverview(marketDsn).catch(() => ({ text: null, tradingOpen: false })),
           execMarketOverview(deps, 'cn'),
           execMarketOverview(deps, 'us').catch(() => ''),
         ])

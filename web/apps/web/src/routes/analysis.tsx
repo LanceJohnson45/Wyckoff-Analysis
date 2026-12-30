@@ -508,6 +508,32 @@ function ValueSection({ snapshot, compact = false }: { snapshot: ValueSnapshot; 
         ))}
       </div>
 
+      {(metrics.f_score !== undefined || metrics.min5_roe !== undefined || metrics.ocf_ni_3y_ok !== undefined) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          {metrics.f_score !== undefined && (
+            <span className={`rounded-md px-2 py-1 font-medium ${metrics.f_score >= 7 ? 'bg-down/15 text-down' : metrics.f_score <= 3 ? 'bg-up/15 text-up' : 'bg-muted text-foreground'}`}>
+              Piotroski F-Score {metrics.f_score}/9（{metrics.f_score_rating || ''} · 获利{metrics.f_score_profit ?? '-'}/4 · 安全{metrics.f_score_safety ?? '-'}/3 · 效率{metrics.f_score_growth ?? '-'}/2）
+            </span>
+          )}
+          {metrics.min5_roe !== undefined && (
+            <span className={`rounded-md border border-border px-2 py-1 ${metrics.min5_roe < 5 ? 'text-up' : 'text-muted-foreground'}`}>
+              5年最低ROE {metrics.min5_roe.toFixed(1)}%
+            </span>
+          )}
+          {metrics.ocf_ni_3y_ok !== undefined && (
+            <span className={`rounded-md border border-border px-2 py-1 ${metrics.ocf_ni_3y_ok ? 'text-down' : 'text-up'}`}>
+              3年现金流含金量：{metrics.ocf_ni_3y_ok ? '达标' : `仅 ${metrics.ocf_ni_3y_years ?? 0}/3 年达标`}
+            </span>
+          )}
+        </div>
+      )}
+
+      {metrics.risk_flags && metrics.risk_flags.length > 0 && (
+        <ul className="mt-2 space-y-1 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          {metrics.risk_flags.map((flag) => <li key={flag}>⚠ {flag}</li>)}
+        </ul>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1" role="tablist" aria-label={t('analysis.valueTitle')}>
           {(['quality', 'risk'] as const).map((mode) => (
@@ -634,7 +660,7 @@ export const ANALYSIS_SYSTEM_PROMPT = `你是威科夫分析大师，主框架�
 
 输出结构：
 1. 技术面结论：威科夫阶段、量价供需、支撑阻力、主力意图。
-2. 价值面校准：只引用给定摘要中的关键指标，说明它如何影响风险/置信度。
+2. 价值面与强手筹码校准：只引用给定摘要中的关键指标（含 Piotroski F-Score、3 年现金流含金量、近 5 年最低 ROE、风控提示）；若公告/事件含实控人/大股东/产业资本增减持、回购或国资入场，必须按「筹码守恒（弱手→强手转移）」与威科夫阶段交叉印证（低位缩量/放量不跌配增持回购=强手左侧吸筹印证，短期未必即刻止跌；高位滞涨配密集减持=强手派发警告）。
 3. 综合策略：观察/试错/持有/减仓等动作条件，包含失效位、按单笔 1% 净值风险估算的建议仓位上限与风险提示。
 4. 反向挑刺（强制空头视角）：必须明确列出这只票最可能让你亏钱的 3 个硬伤（结合公告/财报窗口/行业高波/量价背离或盈亏比缺陷），严禁只写看多理由。
 

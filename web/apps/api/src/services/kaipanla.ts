@@ -167,8 +167,7 @@ export async function fetchKplSectors(day?: string): Promise<{ date: string; sec
           name: String(s.ZSName ?? s.PlateName ?? s.name ?? ''),
           limitUpCount: Number(s.num ?? 0),
           stocks: sList
-            .filter((x): x is unknown[] => Array.isArray(x) && x.length >= 17)
-            .slice(0, 6)
+            .filter((x): x is unknown[] => Array.isArray(x) && x.length >= 2)
             .map((x) => ({
               code: String(x[0] ?? ''),
               name: String(x[1] ?? ''),

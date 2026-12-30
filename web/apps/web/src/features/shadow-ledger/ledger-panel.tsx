@@ -190,13 +190,20 @@ function DayEvents({
       ) : (
         <div className="mt-3 space-y-2">
           {rows.map((row) => (
-            <article key={`${row.asOf}:${row.eventType}:${row.code}:${row.qty}`} className="rounded-lg border border-border bg-card px-3 py-3 text-sm">
-              <div className="font-medium">{row.eventType} {row.code} {row.name}</div>
-              <div className="mt-1 text-muted-foreground">
-                {copy.price} {row.price == null ? '—' : row.price.toFixed(2)} · {copy.shares} {row.qty}
-              </div>
-              {row.reason && <p className="mt-2 text-xs leading-5 text-muted-foreground">{copy.reason}：{row.reason}</p>}
-            </article>
+            row.eventType === 'no_trade' ? (
+              <article key={`${row.asOf}:no_trade:${row.name}`} className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5 text-sm">
+                <div className="font-medium text-muted-foreground">未开仓 · {row.name || '观望'}</div>
+                {row.reason && <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{row.reason}</p>}
+              </article>
+            ) : (
+              <article key={`${row.asOf}:${row.eventType}:${row.code}:${row.qty}`} className="rounded-lg border border-border bg-card px-3 py-3 text-sm">
+                <div className="font-medium">{row.eventType} {row.code} {row.name}</div>
+                <div className="mt-1 text-muted-foreground">
+                  {copy.price} {row.price == null ? '—' : row.price.toFixed(2)} · {copy.shares} {row.qty}
+                </div>
+                {row.reason && <p className="mt-2 text-xs leading-5 text-muted-foreground">{copy.reason}：{row.reason}</p>}
+              </article>
+            )
           ))}
         </div>
       )}

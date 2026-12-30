@@ -5,6 +5,9 @@ import { apiUrl } from '@/lib/api-url'
 import { supabase } from '@/lib/supabase'
 import { IntradayChart, type IntradayData } from '@/components/intraday-chart'
 import { DepthInsightPanel } from '@/components/depth-insight-panel'
+import { LiveZtPoolCard, type LiveZtPoolData } from '@/features/market-board/live-zt-pool-card'
+import { WaterLevelCard, type CnWaterLevelData } from '@/features/market-board/water-level-card'
+import { AnomalyMonitorCard, type CnAnomalyMonitorData } from '@/features/market-board/anomaly-monitor-card'
 
 interface NewHighPoint { date: string; total: number; added: number }
 
@@ -92,14 +95,44 @@ export function MarketBoardPage() {
     }
   }
 
+  const liveZtKey = ['em-live-zt', selectedDate] as const
+  const liveZt = useQuery({
+    queryKey: liveZtKey,
+    queryFn: () => kplGet<LiveZtPoolData>(`/api/kpl/live-zt-pool${selectedDate ? `?date=${selectedDate}` : ''}`),
+    staleTime: 15_000,
+  })
+  const waterKey = ['cn-water-level'] as const
+  const water = useQuery({
+    queryKey: waterKey,
+    queryFn: () => kplGet<CnWaterLevelData>('/api/kpl/water-level'),
+    staleTime: 10 * 60_000,
+  })
+  const anomalyKey = ['cn-anomaly-monitor'] as const
+  const anomaly = useQuery({
+    queryKey: anomalyKey,
+    queryFn: () => kplGet<CnAnomalyMonitorData>('/api/kpl/anomaly-monitor'),
+    staleTime: 30_000,
+  })
+  const [ztLoading, setZtLoading] = useState(false)
+  const refreshLiveZt = async () => {
+    setZtLoading(true)
+    try {
+      const fresh = await kplGet<LiveZtPoolData>(`/api/kpl/live-zt-pool?refresh=1${selectedDate ? `&date=${selectedDate}` : ''}`)
+      queryClient.setQueryData(liveZtKey, { ...fresh, cached: false })
+    } finally {
+      setZtLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!autoRefresh) return
     const timer = setInterval(() => {
       void mood.refetch()
+      void liveZt.refetch()
       setRefreshTick((t) => t + 1)
     }, 15_000)
     return () => clearInterval(timer)
-  }, [autoRefresh, mood])
+  }, [autoRefresh, mood, liveZt])
 
   const allSectors = sectors.data?.sectors ?? []
   // Only pass an explicitly selected historical date; never let yesterday's review date force live charts into historical mode.
@@ -248,6 +281,20 @@ export function MarketBoardPage() {
         </div>
       </section>
 
+      <WaterLevelCard
+        data={water.data}
+        loading={water.isFetching}
+        onRefresh={() => void kplGet<CnWaterLevelData>('/api/kpl/water-level?refresh=1').then((d) => queryClient.setQueryData(waterKey, d))}
+      />
+
+      <LiveZtPoolCard data={liveZt.data} loading={liveZt.isFetching || ztLoading} onRefresh={() => void refreshLiveZt()} />
+
+      <AnomalyMonitorCard
+        data={anomaly.data}
+        loading={anomaly.isFetching}
+        onRefresh={() => void kplGet<CnAnomalyMonitorData>('/api/kpl/anomaly-monitor?refresh=1').then((d) => queryClient.setQueryData(anomalyKey, d))}
+      />
+
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">全部涨停板块（{allSectors.length} 个{sectorDate ? ` · 复盘日 ${sectorDate}` : ''} · 点击加载并展开分时）</h2>
@@ -255,7 +302,7 @@ export function MarketBoardPage() {
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {allSectors.map((sec) => (
-            <SectorIntradayCard key={sec.code} sector={sec} day={effDay} tick={autoRefresh ? refreshTick : 0} />
+            <SectorIntradayCard key={sec.code} sector={sec} sectorDate={sectorDate} day={effDay} tick={autoRefresh ? refreshTick : 0} />
           ))}
         </div>
       </section>
@@ -367,7 +414,7 @@ function fmtTime(iso?: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 }
 
-function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: string; tick: number }) {
+function SectorIntradayCard({ sector, sectorDate, day, tick }: { sector: SectorItem; sectorDate?: string; day: string; tick: number }) {
   const [expanded, setExpanded] = useState(false)
   const [manualLoading, setManualLoading] = useState(false)
   const [manualError, setManualError] = useState<string | null>(null)
@@ -419,7 +466,9 @@ function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: st
         >
           {expanded ? <ChevronDown size={14} className="shrink-0 text-muted-foreground" /> : <ChevronRight size={14} className="shrink-0 text-muted-foreground" />}
           <span className="truncate text-sm font-semibold">{sector.name}</span>
-          <span className="shrink-0 rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] font-medium text-red-600">{sector.limitUpCount} 涨停</span>
+          <span className="shrink-0 rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] font-medium text-red-600">
+            {sectorDate ? `${sectorDate.slice(5)} 复盘 ` : ''}{sector.limitUpCount} 涨停
+          </span>
           {!expanded && hasCached && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">已缓存</span>}
         </button>
         <RefreshBtn loading={loading} onClick={() => void forceRefresh()} />
@@ -443,8 +492,10 @@ function SectorIntradayCard({ sector, day, tick }: { sector: SectorItem; day: st
       )}
       {sector.stocks.length > 0 && (
         <details className="border-t border-border/50 pt-1.5 text-[11px]">
-          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">展开涨停股与原因（{sector.stocks.length} 只）</summary>
-          <ul className="mt-1.5 space-y-1">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+            展开{sectorDate ? ` ${sectorDate.slice(5)} ` : ''}涨停股与原因（{sector.stocks.length} 只）
+          </summary>
+          <ul className="mt-1.5 max-h-64 space-y-1 overflow-y-auto pr-1">
             {sector.stocks.map((s) => (
               <li key={s.code} className="space-y-0.5">
                 <div className="flex items-center justify-between">

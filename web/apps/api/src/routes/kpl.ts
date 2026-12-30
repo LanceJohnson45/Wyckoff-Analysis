@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import type { Env } from '../app'
 import { authMiddleware } from '../middleware/auth'
+import { fetchCnAnomalyMonitor, fetchCnWaterLevel } from '../services/cn-market-intel'
+import { fetchEastmoneyLiveZtPool } from '../services/eastmoney-zt'
 import {
   fetchKplDepthInsight,
   fetchKplIndexIntraday,
@@ -45,6 +47,39 @@ kplRoutes.get('/sectors', async (c) => {
     return c.json(await fetchKplSectors(validDate(c.req.query('date'))), 200)
   } catch {
     return c.json({ error: '涨停板块排行获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/live-zt-pool', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchEastmoneyLiveZtPool(validDate(c.req.query('date')), refresh), 200)
+  } catch {
+    return c.json({ error: '实时涨停池获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/water-level', async (c) => {
+  const dsn = c.env.WYCKOFF_MARKET_DSN?.trim()
+  if (!dsn) return c.json({ error: '行情库未配置' }, 503)
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    const data = await fetchCnWaterLevel(dsn, refresh)
+    if (!data) return c.json({ error: '全市场水位数据不足' }, 404)
+    return c.json(data, 200)
+  } catch {
+    return c.json({ error: '全市场水位计算失败' }, 502)
+  }
+})
+
+kplRoutes.get('/anomaly-monitor', async (c) => {
+  const dsn = c.env.WYCKOFF_MARKET_DSN?.trim()
+  if (!dsn) return c.json({ error: '行情库未配置' }, 503)
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchCnAnomalyMonitor(dsn, refresh), 200)
+  } catch {
+    return c.json({ error: '异动监管监测获取失败' }, 502)
   }
 })
 

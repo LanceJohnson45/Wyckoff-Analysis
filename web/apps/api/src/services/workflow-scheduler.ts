@@ -40,7 +40,7 @@ export function resolveScheduledWorkflows(scheduledTimeMs: number): ScheduledWor
   if (slot === '0:20' && isMonToFri) {
     return [{ workflow: 'premarket_risk.yml', inputs: { backstop: 'true' } }]
   }
-  if (slot === '10:00' && isMonToFri) {
+  if (slot === '7:25' && isMonToFri) {
     return [{ workflow: 'wyckoff_funnel.yml' }]
   }
   if (slot === '21:35' && isMonToFri) {
