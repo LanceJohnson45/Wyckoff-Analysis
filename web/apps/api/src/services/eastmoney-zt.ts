@@ -78,7 +78,7 @@ function parsePoolRow(row: Record<string, unknown>): LiveZtStock {
   }
 }
 
-async function fetchOneDay(ymd: string): Promise<{ qdate: string; stocks: LiveZtStock[] } | null> {
+async function fetchOneDay(ymd: string, explicitDay = false): Promise<{ qdate: string; stocks: LiveZtStock[] } | null> {
   const url = `${EM_ZT_URL}?ut=${EM_UT}&dpt=wz.ztzt&Pageindex=0&pagesize=200&sort=fbt:asc&date=${ymd}`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
@@ -91,7 +91,8 @@ async function fetchOneDay(ymd: string): Promise<{ qdate: string; stocks: LiveZt
     const json = (await resp.json()) as { data?: { qdate?: number; pool?: Record<string, unknown>[] } | null }
     const pool = json?.data?.pool
     if (!Array.isArray(pool) || pool.length === 0) return null
-    const q = String(json?.data?.qdate ?? ymd)
+    // 东财历史查询时 qdate 仍可能返回最新交易日，显式查历史日以请求日期为准。
+    const q = explicitDay ? ymd : String(json?.data?.qdate ?? ymd)
     const iso = q.length === 8 ? `${q.slice(0, 4)}-${q.slice(4, 6)}-${q.slice(6, 8)}` : ymd
     const stocks = pool.map(parsePoolRow).filter((s) => s.code && s.name)
     return stocks.length > 0 ? { qdate: iso, stocks } : null
@@ -127,7 +128,7 @@ export async function fetchEastmoneyLiveZtPool(day?: string, forceRefresh = fals
   let found: { qdate: string; stocks: LiveZtStock[] } | null = null
   for (let i = 0; i < maxStep; i++) {
     const target = shiftIsoDay(baseDay, -i).replace(/-/g, '')
-    found = await fetchOneDay(target)
+    found = await fetchOneDay(target, Boolean(day))
     if (found) break
   }
   const stocks = found?.stocks ?? []

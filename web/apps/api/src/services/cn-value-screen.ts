@@ -7,15 +7,12 @@ import { fetchCnFundamentalsEastMoney } from './fundamentals'
 
 const EM_VALUE_LIST_URL =
   'https://push2.eastmoney.com/api/qt/clist/get'
-  + '?pn=1&pz=120&po=0&np=1&ut=bd1d9ddb04089700cf9c27f6f7426281&fltt=2&invt=2'
-  + '&fid=f9&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
+  + '?pn=1&pz=200&po=1&np=1&ut=bd1d9ddb04089700cf9c27f6f7426281&fltt=2&invt=2'
+  + '&fid=f20&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23'
   + '&fields=f12,f14,f2,f3,f9,f20,f23,f26,f37,f100'
 
-const CYCLICAL_INDUSTRIES = new Set([
-  '煤炭行业', '石油行业', '化肥行业', '化学原料', '化学制品', '钢铁行业', '有色金属', '小金属', '贵金属',
-  '航运港口', '水泥建材', '玻璃玻纤', '房地产开发', '农牧饲渔', '电力行业', '造纸印刷', '采掘行业',
-])
-const FINANCIAL_INDUSTRIES = new Set(['银行', '保险', '证券', '多元金融'])
+const CYCLICAL_KEYWORDS = ['煤炭', '石油', '油气', '化肥', '化学', '化工', '钢铁', '有色', '小金属', '贵金属', '航运', '水泥', '建材', '玻璃', '房地产', '农牧', '电力', '造纸', '采掘']
+const FINANCIAL_KEYWORDS = ['银行', '保险', '证券', '多元金融']
 
 export interface CnValuePick {
   code: string
@@ -107,7 +104,9 @@ export async function fetchCnValueScreen(forceRefresh = false): Promise<CnValueS
     fetchedAt: new Date().toISOString(),
     cached: false,
   }
-  valueCache = { expires: Date.now() + 30 * 60_000, value }
+  if (value.picks.length > 0) {
+    valueCache = { expires: Date.now() + 30 * 60_000, value }
+  }
   return value
 }
 
@@ -116,14 +115,14 @@ async function enrichValueCandidate(c: {
 }): Promise<CnValuePick> {
   const suffix = c.code.startsWith('6') ? 'SH' : c.code.startsWith('8') || c.code.startsWith('4') || c.code.startsWith('92') ? 'BJ' : 'SZ'
   const f10 = await fetchCnFundamentalsEastMoney(`${c.code}.${suffix}`).catch(() => null)
-  const isCyclical = CYCLICAL_INDUSTRIES.has(c.industry)
+  const isCyclical = CYCLICAL_KEYWORDS.some((kw) => c.industry.includes(kw))
   const roe = f10?.roe ?? c.roe
   const min5Roe = f10?.min5_roe
   const pr1 = roe > 0 ? c.peTtm / roe : 99
   const prCycle = min5Roe && min5Roe > 0 ? c.pb / ((min5Roe / 100) ** 2 * 100) : pr1
   const prEff = Math.round((isCyclical ? prCycle : pr1) * 100) / 100
   const riskFlags = [...(f10?.risk_flags ?? [])]
-  if (FINANCIAL_INDUSTRIES.has(c.industry)) {
+  if (FINANCIAL_KEYWORDS.some((kw) => c.industry.includes(kw))) {
     riskFlags.unshift('金融股经营现金流受存款/资金运作主导，FCF口径仅供参考')
   }
   return {

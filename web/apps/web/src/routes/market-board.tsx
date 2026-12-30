@@ -332,7 +332,7 @@ export function MarketBoardPage() {
       <ValueScreenCard
         data={valueScreen.data}
         loading={valueScreen.isFetching}
-        onRun={() => void valueScreen.refetch()}
+        onRun={() => void kplGet<CnValueScreenResult>('/api/kpl/value-screen?refresh=1').then((d) => queryClient.setQueryData(valueKey, d))}
       />
 
       <section className="space-y-3">
