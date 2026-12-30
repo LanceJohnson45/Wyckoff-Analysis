@@ -269,7 +269,7 @@ function computeCnQualityScores(symbol: string, rows: Record<string, unknown>[])
   }
 }
 
-async function fetchCnFundamentalsEastMoney(symbol: string): Promise<FundamentalMetric | null> {
+export async function fetchCnFundamentalsEastMoney(symbol: string): Promise<FundamentalMetric | null> {
   const filter = encodeURIComponent(`(SECUCODE="${symbol}")`)
   const url = `https://datacenter.eastmoney.com/securities/api/data/get?type=RPT_F10_FINANCE_MAINFINADATA&sty=ALL&filter=${filter}&p=1&ps=20&sr=-1&st=REPORT_DATE`
   const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } })

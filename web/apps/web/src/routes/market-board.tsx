@@ -8,6 +8,9 @@ import { DepthInsightPanel } from '@/components/depth-insight-panel'
 import { LiveZtPoolCard, type LiveZtPoolData } from '@/features/market-board/live-zt-pool-card'
 import { WaterLevelCard, type CnWaterLevelData } from '@/features/market-board/water-level-card'
 import { AnomalyMonitorCard, type CnAnomalyMonitorData } from '@/features/market-board/anomaly-monitor-card'
+import { ThemeRotationCard, type CnThemeRotationData } from '@/features/market-board/theme-rotation-card'
+import { BroadEtfCard, type BroadEtfFlowData } from '@/features/market-board/broad-etf-card'
+import { ValueScreenCard, type CnValueScreenResult } from '@/features/market-board/value-screen-card'
 
 interface NewHighPoint { date: string; total: number; added: number }
 
@@ -112,6 +115,25 @@ export function MarketBoardPage() {
     queryKey: anomalyKey,
     queryFn: () => kplGet<CnAnomalyMonitorData>('/api/kpl/anomaly-monitor'),
     staleTime: 30_000,
+  })
+  const rotationKey = ['cn-theme-rotation'] as const
+  const rotation = useQuery({
+    queryKey: rotationKey,
+    queryFn: () => kplGet<CnThemeRotationData>('/api/kpl/theme-rotation'),
+    staleTime: 60_000,
+  })
+  const broadEtfKey = ['cn-broad-etf-flow'] as const
+  const broadEtf = useQuery({
+    queryKey: broadEtfKey,
+    queryFn: () => kplGet<BroadEtfFlowData>('/api/kpl/broad-etf-flow'),
+    staleTime: 10 * 60_000,
+  })
+  const valueKey = ['cn-value-screen'] as const
+  const valueScreen = useQuery({
+    queryKey: valueKey,
+    queryFn: () => kplGet<CnValueScreenResult>('/api/kpl/value-screen'),
+    enabled: false,
+    staleTime: 30 * 60_000,
   })
   const [ztLoading, setZtLoading] = useState(false)
   const refreshLiveZt = async () => {
@@ -287,12 +309,30 @@ export function MarketBoardPage() {
         onRefresh={() => void kplGet<CnWaterLevelData>('/api/kpl/water-level?refresh=1').then((d) => queryClient.setQueryData(waterKey, d))}
       />
 
+      <BroadEtfCard
+        data={broadEtf.data}
+        loading={broadEtf.isFetching}
+        onRefresh={() => void kplGet<BroadEtfFlowData>('/api/kpl/broad-etf-flow?refresh=1').then((d) => queryClient.setQueryData(broadEtfKey, d))}
+      />
+
+      <ThemeRotationCard
+        data={rotation.data}
+        loading={rotation.isFetching}
+        onRefresh={() => void kplGet<CnThemeRotationData>('/api/kpl/theme-rotation?refresh=1').then((d) => queryClient.setQueryData(rotationKey, d))}
+      />
+
       <LiveZtPoolCard data={liveZt.data} loading={liveZt.isFetching || ztLoading} onRefresh={() => void refreshLiveZt()} />
 
       <AnomalyMonitorCard
         data={anomaly.data}
         loading={anomaly.isFetching}
         onRefresh={() => void kplGet<CnAnomalyMonitorData>('/api/kpl/anomaly-monitor?refresh=1').then((d) => queryClient.setQueryData(anomalyKey, d))}
+      />
+
+      <ValueScreenCard
+        data={valueScreen.data}
+        loading={valueScreen.isFetching}
+        onRun={() => void valueScreen.refetch()}
       />
 
       <section className="space-y-3">

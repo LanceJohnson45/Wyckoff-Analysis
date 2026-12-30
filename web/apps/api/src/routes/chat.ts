@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { getOrFetchFundamentals } from '../services/fundamentals'
-import { fetchCnWaterLevel } from '../services/cn-market-intel'
+import { fetchBroadEtfFlow, fetchCnAnomalyMonitor, fetchCnThemeRotation, fetchCnWaterLevel } from '../services/cn-market-intel'
+import { fetchCnValueScreen } from '../services/cn-value-screen'
 import { fetchKplDepthInsight, fetchKplIndexIntraday, fetchKplMood, fetchKplSectors } from '../services/kaipanla'
 import {
   ANALYZE_STOCK_OUTPUT_SCHEMA,
@@ -758,13 +759,16 @@ async function fetchLatestReviewDepth(): Promise<string | null> {
 }
 
 async function fetchLiveCnOverview(marketDsn?: string): Promise<{ text: string | null; tradingOpen: boolean }> {
-  const [mood, sh, sz, cy, review, water] = await Promise.all([
+  const [mood, sh, sz, cy, review, water, anomaly, rotation, broadEtf] = await Promise.all([
     fetchKplMood().catch(() => null),
     fetchKplIndexIntraday('SH000001').catch(() => null),
     fetchKplIndexIntraday('SZ399001').catch(() => null),
     fetchKplIndexIntraday('SZ399006').catch(() => null),
     fetchLatestReviewDepth().catch(() => null),
     marketDsn ? fetchCnWaterLevel(marketDsn).catch(() => null) : Promise.resolve(null),
+    marketDsn ? fetchCnAnomalyMonitor(marketDsn).catch(() => null) : Promise.resolve(null),
+    fetchCnThemeRotation().catch(() => null),
+    marketDsn ? fetchBroadEtfFlow(marketDsn).catch(() => null) : Promise.resolve(null),
   ])
   const blocks: string[] = []
   const liveLines: string[] = []
@@ -788,12 +792,28 @@ async function fetchLiveCnOverview(marketDsn?: string): Promise<{ text: string |
     liveLines.push('实时指数：', ...idxLines)
   }
   if (liveLines.length) blocks.push(liveLines.join('\n'))
+  const checkup: string[] = []
   if (water) {
-    blocks.push([
-      `【A股全市场真实水位（本地日线 · ${water.date} · ${water.sampleSize}只个股）】`,
-      `全市场平均股价 ${water.avgPrice.toFixed(2)} 元（近250日通道位置 ${water.channelPosPct}% · 历史分位 ${water.percentile250}%，区间 ${water.min250} ~ ${water.max250}）`,
-      `中期均线广度：站上 MA20 个股占比 ${water.aboveMa20Pct}% · 站上 MA60 个股占比 ${water.aboveMa60Pct}%`,
-    ].join('\n'))
+    checkup.push(
+      `① 全市场平均股价：${water.avgPrice.toFixed(2)} 元（近250日通道位置 ${water.channelPosPct}% · 历史分位 ${water.percentile250}%，样本 ${water.sampleSize} 只）`,
+      `② 中期均线广度：站上 MA20 占比 ${water.aboveMa20Pct}% · 站上 MA60 占比 ${water.aboveMa60Pct}%`,
+    )
+  }
+  if (anomaly && anomaly.total > 0) {
+    const c = anomaly.counts
+    checkup.push(`③ 交易所异动监控（${anomaly.total}只热门股）：已触严重 ${c.severe_hit} · 严重预警 ${c.severe_warn} · 已触普通 ${c.normal_hit} · 临界 ${c.near_normal}`)
+  }
+  if (rotation) {
+    const up = rotation.heating.slice(0, 3).map((x) => `${x.sector}(${x.statusLabel}+${x.delta})`).join('、') || '无'
+    const dn = rotation.cooling.slice(0, 3).map((x) => `${x.sector}(${x.delta})`).join('、') || '无'
+    checkup.push(`④ 主线轮动（${rotation.prevDate}→${rotation.currDate}）：升温 [${up}] ｜ 退潮 [${dn}]`)
+  }
+  if (broadEtf?.items.length) {
+    const etfStr = broadEtf.items.slice(0, 4).map((e) => `${e.name}${e.pctChg >= 0 ? '+' : ''}${e.pctChg}%/量比${e.volRatio20d}x`).join(' · ')
+    checkup.push(`⑤ 核心宽基 ETF 动向（${broadEtf.date}）：${etfStr}`)
+  }
+  if (checkup.length) {
+    blocks.push(['【A股多维度收盘体检表（客观数字口径）】', ...checkup].join('\n'))
   }
   if (review) blocks.push(review)
   return { text: blocks.length ? blocks.join('\n\n') : null, tradingOpen: Boolean(mood?.tradingOpen) }
@@ -887,6 +907,18 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown, marketDs
     stock_news: tool({ description: 'A股个股近期消息（东方财富），用于核证量价结构判断。两条模型通道都可用，不依赖服务端联网检索。', inputSchema: z.object({ code: z.string(), name: z.string().nullable(), limit: z.number().nullable() }), execute: ({ code, name, limit }) => execStockNews(deps, code, name, limit ?? 12) }),
     query_recommendations: tool({ description: '查询形态复盘记录；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ limit: z.number(), market: z.enum(['cn', 'us']).nullable() }), execute: ({ limit, market }) => execQueryRecommendations(deps, limit, market ?? 'cn') }),
     query_attribution: tool({ description: '查询策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；market 选 cn 看 A 股，选 us 看美股，默认 cn。', inputSchema: z.object({ limit: z.number(), market: z.enum(['cn', 'us']).nullable().optional() }), execute: ({ limit, market }) => execQueryAttribution(deps, limit, market ?? 'cn') }),
+    screen_value_stocks: tool({
+      description: '运行 A 股基本面价值质量选股（行业差异化 PR 估值 + Piotroski F-Score + 3年现金流含金量 + 实盘风控预警），返回 Top 10 高性价比价值标的。',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const res = await fetchCnValueScreen(false)
+        if (!res.picks.length) return '当前未筛出符合条件的基本面价值质量标的。'
+        const lines = res.picks.map((p, i) =>
+          `${i + 1}. ${p.code} ${p.name}（${p.industry}${p.isCyclical ? '·周期' : ''}）| 现价 ${p.price} | PR=${p.prEff} | PE=${p.peTtm} ROE=${p.roe}%${p.min5Roe !== undefined ? `(5年最低${p.min5Roe}%)` : ''} | F-Score=${p.fScore ?? '-'}/9 | 3年现金流=${p.ocfNi3yOk ? '达标' : '未达标'}${p.riskFlags.length ? ` | ⚠ ${p.riskFlags[0]}` : ''}`,
+        )
+        return [`【A股基本面价值质量选股 · ${res.asOf}（细筛 ${res.scanned} → 达标 ${res.qualified} 只）】`, ...lines].join('\n')
+      },
+    }),
   }
 }
 

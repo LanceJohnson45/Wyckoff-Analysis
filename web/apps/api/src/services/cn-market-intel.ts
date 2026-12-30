@@ -235,3 +235,183 @@ export async function fetchCnAnomalyMonitor(dsn: string, forceRefresh = false): 
   anomalyCache = { expires: Date.now() + (isCnTradingHours() ? 30_000 : 5 * 60_000), value }
   return value
 }
+
+export type ThemeLifecycle = 'launch' | 'expand' | 'hold' | 'fade'
+
+export interface ThemeRotationItem {
+  sector: string
+  prevCount: number
+  currCount: number
+  delta: number
+  status: ThemeLifecycle
+  statusLabel: string
+  topBoard: number
+  totalSealAmount: number
+  leaders: Array<{ code: string; name: string; boardText: string; firstSealTime: string }>
+}
+
+export interface CnThemeRotationData {
+  prevDate: string
+  currDate: string
+  heating: ThemeRotationItem[]
+  cooling: ThemeRotationItem[]
+  fetchedAt: string
+}
+
+let rotationCache: { expires: number; value: CnThemeRotationData } | null = null
+
+function shiftIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+export async function fetchCnThemeRotation(forceRefresh = false): Promise<CnThemeRotationData> {
+  if (!forceRefresh && rotationCache && rotationCache.expires > Date.now()) return rotationCache.value
+  const curr = await fetchEastmoneyLiveZtPool(undefined, forceRefresh)
+  let prev = { date: '', groups: [] as typeof curr.groups }
+  for (let step = 1; step <= 7; step++) {
+    const cand = await fetchEastmoneyLiveZtPool(shiftIso(curr.date, -step), false).catch(() => null)
+    if (cand && cand.total > 0 && cand.date !== curr.date) {
+      prev = cand
+      break
+    }
+  }
+  const prevMap = new Map(prev.groups.map((g) => [g.sector, g]))
+  const currMap = new Map(curr.groups.map((g) => [g.sector, g]))
+  const allSectors = new Set([...prevMap.keys(), ...currMap.keys()])
+  const items: ThemeRotationItem[] = []
+  for (const sector of allSectors) {
+    const p = prevMap.get(sector)
+    const c = currMap.get(sector)
+    const prevCount = p?.count ?? 0
+    const currCount = c?.count ?? 0
+    const delta = currCount - prevCount
+    let status: ThemeLifecycle = 'hold'
+    let statusLabel = '延续'
+    if (prevCount === 0 && currCount >= 2) {
+      status = 'launch'
+      statusLabel = '启动'
+    } else if (delta > 0) {
+      status = 'expand'
+      statusLabel = '扩散'
+    } else if (delta < 0) {
+      status = 'fade'
+      statusLabel = '退潮'
+    }
+    const stocks = c?.stocks ?? []
+    items.push({
+      sector,
+      prevCount,
+      currCount,
+      delta,
+      status,
+      statusLabel,
+      topBoard: stocks.reduce((m, s) => Math.max(m, s.boards), 0),
+      totalSealAmount: c?.totalSealAmount ?? 0,
+      leaders: stocks.slice(0, 3).map((s) => ({
+        code: s.code,
+        name: s.name,
+        boardText: s.boardText,
+        firstSealTime: s.firstSealTime,
+      })),
+    })
+  }
+  const heating = items
+    .filter((x) => x.delta > 0 && x.currCount >= 2)
+    .sort((a, b) => b.delta - a.delta || b.currCount - a.currCount)
+    .slice(0, 8)
+  const cooling = items
+    .filter((x) => x.delta < 0 && x.prevCount >= 2)
+    .sort((a, b) => a.delta - b.delta || b.prevCount - a.prevCount)
+    .slice(0, 8)
+  const value: CnThemeRotationData = {
+    prevDate: prev.date || '-',
+    currDate: curr.date,
+    heating,
+    cooling,
+    fetchedAt: new Date().toISOString(),
+  }
+  rotationCache = { expires: Date.now() + (isCnTradingHours() ? 60_000 : 10 * 60_000), value }
+  return value
+}
+
+export interface BroadEtfItem {
+  code: string
+  name: string
+  date: string
+  close: number
+  pctChg: number
+  ret5dPct: number
+  amountYi: number
+  volRatio20d: number
+  aboveMa20: boolean
+  bias20Pct: number
+}
+
+export interface BroadEtfFlowData {
+  date: string
+  items: BroadEtfItem[]
+  fetchedAt: string
+}
+
+const CORE_BROAD_ETFS: Array<{ code: string; name: string }> = [
+  { code: '510300', name: '沪深300ETF' },
+  { code: '510500', name: '中证500ETF' },
+  { code: '159915', name: '创业板ETF' },
+  { code: '588000', name: '科创50ETF' },
+  { code: '510050', name: '上证50ETF' },
+  { code: '159338', name: '中证A500ETF' },
+]
+
+let etfFlowCache: { expires: number; value: BroadEtfFlowData } | null = null
+
+export async function fetchBroadEtfFlow(dsn: string, forceRefresh = false): Promise<BroadEtfFlowData> {
+  if (!forceRefresh && etfFlowCache && etfFlowCache.expires > Date.now()) return etfFlowCache.value
+  const sql = getSql(dsn)
+  const codes = CORE_BROAD_ETFS.map((e) => e.code)
+  type BroadRow = { symbol: string; date: string; close: number; amount: number; pct_chg: number | null }
+  const rows = await sql<BroadRow[]>`
+    SELECT u.symbol, to_char(b.date, 'YYYY-MM-DD') AS date, b.close::float AS close,
+           COALESCE(b.amount, b.close * b.volume)::float AS amount, b.pct_chg::float AS pct_chg
+    FROM unnest(string_to_array(${codes.join(',')}::text, ',')) AS u(symbol)
+    CROSS JOIN LATERAL (
+      SELECT date, close, amount, volume, pct_chg FROM public.stock_hist_cache
+      WHERE symbol = u.symbol AND adjust = 'qfq' AND date <= current_date AND close > 0
+      ORDER BY date DESC LIMIT 25
+    ) b ORDER BY u.symbol, b.date ASC`
+  const bySym = new Map<string, BroadRow[]>()
+  for (const r of rows) {
+    const arr = bySym.get(r.symbol) ?? []
+    arr.push(r)
+    bySym.set(r.symbol, arr)
+  }
+  const items: BroadEtfItem[] = []
+  for (const meta of CORE_BROAD_ETFS) {
+    const list = bySym.get(meta.code) ?? []
+    if (list.length < 6) continue
+    const last = list[list.length - 1]!
+    const prev5 = list[Math.max(0, list.length - 6)]!
+    const ma20Slice = list.slice(-20)
+    const ma20 = ma20Slice.reduce((s, x) => s + x.close, 0) / ma20Slice.length
+    const avgAmt20 = ma20Slice.reduce((s, x) => s + x.amount, 0) / ma20Slice.length
+    items.push({
+      code: meta.code,
+      name: meta.name,
+      date: last.date,
+      close: Number(last.close.toFixed(3)),
+      pctChg: Number((last.pct_chg ?? 0).toFixed(2)),
+      ret5dPct: Number((((last.close / prev5.close) - 1) * 100).toFixed(2)),
+      amountYi: Number((last.amount / 1e8).toFixed(2)),
+      volRatio20d: Number((avgAmt20 > 0 ? last.amount / avgAmt20 : 1).toFixed(2)),
+      aboveMa20: last.close >= ma20,
+      bias20Pct: Number((((last.close / ma20) - 1) * 100).toFixed(2)),
+    })
+  }
+  const value: BroadEtfFlowData = {
+    date: items[0]?.date ?? '',
+    items,
+    fetchedAt: new Date().toISOString(),
+  }
+  etfFlowCache = { expires: Date.now() + 10 * 60_000, value }
+  return value
+}

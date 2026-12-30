@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import type { Env } from '../app'
 import { authMiddleware } from '../middleware/auth'
-import { fetchCnAnomalyMonitor, fetchCnWaterLevel } from '../services/cn-market-intel'
+import { fetchBroadEtfFlow, fetchCnAnomalyMonitor, fetchCnThemeRotation, fetchCnWaterLevel } from '../services/cn-market-intel'
+import { fetchCnValueScreen } from '../services/cn-value-screen'
 import { fetchEastmoneyLiveZtPool } from '../services/eastmoney-zt'
 import {
   fetchKplDepthInsight,
@@ -80,6 +81,35 @@ kplRoutes.get('/anomaly-monitor', async (c) => {
     return c.json(await fetchCnAnomalyMonitor(dsn, refresh), 200)
   } catch {
     return c.json({ error: '异动监管监测获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/theme-rotation', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchCnThemeRotation(refresh), 200)
+  } catch {
+    return c.json({ error: '主线轮动数据获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/broad-etf-flow', async (c) => {
+  const dsn = c.env.WYCKOFF_MARKET_DSN?.trim()
+  if (!dsn) return c.json({ error: '行情库未配置' }, 503)
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchBroadEtfFlow(dsn, refresh), 200)
+  } catch {
+    return c.json({ error: '宽基ETF动向获取失败' }, 502)
+  }
+})
+
+kplRoutes.get('/value-screen', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
+  try {
+    return c.json(await fetchCnValueScreen(refresh), 200)
+  } catch {
+    return c.json({ error: '基本面价值选股获取失败' }, 502)
   }
 })
 
