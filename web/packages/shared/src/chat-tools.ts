@@ -1895,6 +1895,46 @@ export async function execGenerateAiReport(
   return strategyPolicy ? `### 策略治理\n${policyDigest}\n\n---\n\n${report}` : report
 }
 
+function formatDecisionScalar(value: unknown, fallback: string): string {
+  if (typeof value === 'string') return value.trim() || fallback
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) {
+    const joined = value.map((v) => formatDecisionScalar(v, '')).filter(Boolean).join('；')
+    return joined || fallback
+  }
+  if (value && typeof value === 'object') {
+    const joined = Object.values(value as Record<string, unknown>)
+      .map((v) => formatDecisionScalar(v, ''))
+      .filter(Boolean)
+      .join(' · ')
+    return joined || fallback
+  }
+  return fallback
+}
+
+async function enrichPositionsWithBars(
+  deps: ToolDeps,
+  positions: Array<{ code: string; name?: string | null; shares: number; cost_price: number; stop_loss?: number | null }>,
+): Promise<string> {
+  const barMap = deps.market
+    ? await deps.market(positions.map((p) => p.code), 30).catch(() => ({} as Record<string, KlineRow[]>))
+    : {}
+  return positions.map((p) => {
+    const bars = barMap[p.code] ?? []
+    const last = bars[bars.length - 1]
+    const base = `${p.code} ${p.name || ''} | ${p.shares}股 成本¥${p.cost_price}${p.stop_loss ? ` 止损¥${p.stop_loss}` : ''}`
+    if (!last || last.close <= 0) return `${base} | 暂无最新日线`
+    const pnlPct = p.cost_price > 0 ? ((last.close / p.cost_price - 1) * 100).toFixed(1) : '--'
+    const slice20 = bars.slice(-20)
+    const ma20 = slice20.reduce((s, b) => s + b.close, 0) / slice20.length
+    const avgVol20 = slice20.reduce((s, b) => s + b.volume, 0) / slice20.length
+    const volRatio = avgVol20 > 0 ? (last.volume / avgVol20).toFixed(2) : '--'
+    const hi20 = Math.max(...slice20.map((b) => b.high))
+    const lo20 = Math.min(...slice20.map((b) => b.low))
+    return `${base} | 现价${last.close.toFixed(3)}(${last.date}, 浮盈${pnlPct}%) | MA20=${ma20.toFixed(3)} | 20日区间${lo20.toFixed(3)}~${hi20.toFixed(3)} | 量比${volRatio}x`
+  }).join('\n')
+}
+
 export async function execStrategyDecision(deps: ToolDeps, userId: string, model: unknown): Promise<StrategyDecisionResult> {
   const portfolioId = `USER_LIVE:${userId}`
 
@@ -1918,17 +1958,18 @@ export async function execStrategyDecision(deps: ToolDeps, userId: string, model
     }
   }
 
-  const posInfo = positions.map(p =>
-    `${p.code} ${p.name} | ${p.shares}股 成本¥${p.cost_price}${p.stop_loss ? ` 止损¥${p.stop_loss}` : ''}`
-  ).join('\n')
+  const [posInfo, pgOverview] = await Promise.all([
+    enrichPositionsWithBars(deps, positions),
+    !signal && deps.market ? execMarketOverview(deps, 'cn').catch(() => '') : Promise.resolve(''),
+  ])
 
   const marketInfo = signal
     ? `大盘状态: ${signal.benchmark_regime || '未知'}, 上证: ${signal.main_index_close || '--'}, A50涨幅: ${signal.a50_pct_chg || '--'}%, VIX: ${signal.vix_close || '--'}`
-    : '暂无市场数据'
+    : (pgOverview || '暂无市场数据')
   const policyInfo = formatStrategyPolicyDigest(strategyPolicy)
-  const sysPrompt = '你是威科夫大师。基于用户的持仓和当前市场环境，为每只持仓股给出操作建议（买入加仓/持有/减仓/卖出），并给出整体仓位管理建议。按结构化 schema 输出，必须附带风险提示。'
+  const sysPrompt = '你是威科夫大师。基于用户的持仓（含现价/浮盈/MA20/量比）和当前市场环境，为每只持仓股给出操作建议（买入加仓/持有/减仓/卖出），并给出整体仓位管理建议。按结构化 schema 输出，所有字段均为纯中文字符串（严禁嵌套对象），必须附带风险提示。'
   const userPrompt = `当前持仓:\n${posInfo}\n\n市场环境:\n${marketInfo}\n\n策略治理:\n${policyInfo}`
-  const defaultRegime = signal?.benchmark_regime || '未知'
+  const defaultRegime = signal?.benchmark_regime || (pgOverview ? '详见大盘日线结构' : '未知')
   try {
     const result = await deps.generateText({
       model: model as Parameters<typeof GenerateTextFn>[0]['model'],
@@ -1940,7 +1981,7 @@ export async function execStrategyDecision(deps: ToolDeps, userId: string, model
   } catch {
     const fallback = await deps.generateText({
       model: model as Parameters<typeof GenerateTextFn>[0]['model'],
-      system: sysPrompt + '\n\n请用纯 JSON 输出，字段: summary, market_regime, overall_position, risk, position_actions。',
+      system: sysPrompt + '\n\n请用纯 JSON 输出，字段: summary(字符串), market_regime(简短字符串), overall_position(简短字符串), risk(字符串), position_actions(数组)。禁止把 market_regime 或 overall_position 写成嵌套对象。',
       prompt: userPrompt,
     })
     return withStrategyPolicy(strategyDecisionFallback(fallback.text, defaultRegime), strategyPolicy)
@@ -1954,10 +1995,10 @@ function strategyDecisionFallback(text: string, regime: string): StrategyDecisio
     try {
       const parsed = JSON.parse(jsonMatch[0])
       return {
-        summary: String(parsed.summary || raw),
-        market_regime: String(parsed.market_regime || regime),
-        overall_position: String(parsed.overall_position || '详见摘要'),
-        risk: String(parsed.risk || '请结合实时行情与自身风险承受能力。'),
+        summary: formatDecisionScalar(parsed.summary, raw),
+        market_regime: formatDecisionScalar(parsed.market_regime, regime),
+        overall_position: formatDecisionScalar(parsed.overall_position, '详见摘要'),
+        risk: formatDecisionScalar(parsed.risk, '请结合实时行情与自身风险承受能力。'),
         position_actions: Array.isArray(parsed.position_actions) ? parsed.position_actions : [],
       }
     } catch { /* fall through */ }

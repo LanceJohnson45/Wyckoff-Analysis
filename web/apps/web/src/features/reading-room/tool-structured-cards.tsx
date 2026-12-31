@@ -172,11 +172,25 @@ function AnalyzeLevelBadges({ data }: { data: AnalyzeStockResult }) {
   )
 }
 
-function DecisionMetric({ label, value }: { label: string; value: string }) {
+function safeMetricText(value: unknown): string {
+  if (typeof value === 'string') return value.trim() || '--'
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (value && typeof value === 'object') {
+    const joined = Object.values(value as Record<string, unknown>)
+      .map((v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : ''))
+      .filter(Boolean)
+      .join(' · ')
+    return joined || '--'
+  }
+  return '--'
+}
+
+function DecisionMetric({ label, value }: { label: string; value: unknown }) {
+  const text = safeMetricText(value)
   return (
     <div className="rounded-md border border-border/50 bg-background/60 px-2 py-1.5">
       <div className="text-muted-foreground">{label}</div>
-      <div className="mt-0.5 truncate font-medium text-foreground">{value || '--'}</div>
+      <div className="mt-0.5 break-words font-medium text-foreground">{text}</div>
     </div>
   )
 }

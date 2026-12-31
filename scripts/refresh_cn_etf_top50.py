@@ -140,6 +140,45 @@ def _load_or_refresh_universe(path: Path, limit: int, refresh_list: bool) -> lis
     raise RuntimeError("无法获取 A 股 Top 50 ETF 列表且本地缓存不存在")
 
 
+def _load_held_etfs(container: str, db_user: str) -> list[dict[str, Any]]:
+    """自动合并用户持仓中所有 6 位 A 股 ETF 代码，确保个人持仓 ETF 始终有日 K。"""
+    try:
+        out = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                container,
+                "psql",
+                "-U",
+                db_user,
+                "-d",
+                "wyckoff_personal",
+                "-t",
+                "-A",
+                "-F",
+                "|",
+                "-c",
+                "SELECT DISTINCT code, COALESCE(name, '') FROM personal.portfolio_positions WHERE code ~ '^(15|51|56|58)[0-9]{4}$'",
+            ],
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return []
+    held: list[dict[str, Any]] = []
+    for line in out.splitlines():
+        parts = line.strip().split("|")
+        if parts and len(parts[0]) == 6 and parts[0].isdigit():
+            held.append(
+                {
+                    "code": parts[0],
+                    "name": parts[1] if len(parts) > 1 else "",
+                    "exchange": "SH" if parts[0].startswith(("5", "6")) else "SZ",
+                }
+            )
+    return held
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, default=30, help="每只 ETF 拉取的交易日数（首次补历史传 500）")
@@ -153,6 +192,11 @@ def main() -> int:
     args = parser.parse_args()
 
     etfs = _load_or_refresh_universe(args.universe, args.limit, args.refresh_list)
+    seen = {str(x["code"]) for x in etfs}
+    for extra in _load_held_etfs(args.container, args.db_user):
+        if extra["code"] not in seen:
+            etfs.append(extra)
+            seen.add(extra["code"])
     total_rows = 0
     ok_cnt = 0
     for idx, item in enumerate(etfs, 1):
